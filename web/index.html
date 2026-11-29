@@ -2900,14 +2900,18 @@
     // Tournament or newer save, which a retry would at once undo (resurrecting a
     // deleted tournament) or overwrite. Nor does clearing the storage (an event
     // whose key is null): it removes the state too, and a retry would only write
-    // back what was just cleared; the warning stays until the Organizer's next
-    // change or return to the page. And a failing save of a pending legacy state
-    // writes and then removes the migrated marker, so two failing tabs answering
-    // each other's marker would retry for as long as both fail.
+    // back what was just cleared; the warning stays until the next save that
+    // works, which writes the state back: the Organizer's next change, a return
+    // to the page, hiding or leaving it (saveOnLeaving, the beforeunload save),
+    // or a later storage change that frees room. And a failing save of a
+    // pending legacy state writes and then removes the migrated marker, so two
+    // failing tabs answering each other's marker would retry for as long as both
+    // fail.
     // A shorter value is measured in UTF-16 code units (a string's length), only
     // a proxy for the bytes it frees: browsers count and encode storage quota in
     // their own ways, so a shortened value may free less room than this suggests,
     // or none. A retry that still fails changes nothing.
+    // DEFERRED: AB#164 (K2 catch breadth, K4 comment enumeration, R8 dead guard: review residuals)
     function storageChangeMayFreeRoom(event) {
       let area;
       try {

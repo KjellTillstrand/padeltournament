@@ -4516,7 +4516,9 @@ test.describe('A visible warning when the auto-save fails', () => {
   // Another tab clearing the site's storage (localStorage.clear(): a storage
   // event with no key) removes the tournament state itself, so a retry would
   // only write back what was just cleared: it is no trigger. The warning stays
-  // until the Organizer's next change or return to the page, which saves.
+  // until the next save that works, which writes the state back: the
+  // Organizer's next change or return to the page (the two variants here),
+  // hiding or leaving the page, or a later storage change that frees room.
   for (const [then, description] of [['change', 'the next change'], ['return', 'a return to the page']]) {
     test(`R-STATE-PERSIST: another tab clearing the site's storage does not retry the failed save, which waits for ${description}`, async ({ page }) => {
       const errors = collectErrors(page);
