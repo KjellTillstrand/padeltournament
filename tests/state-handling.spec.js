@@ -4617,6 +4617,42 @@ test.describe('A visible warning when the auto-save fails', () => {
     expect(errors).toEqual([]);
   });
 
+  test('R-STATE-PERSIST: a storage event while the storage object is refused counts nothing: no retry, no error, the warning stays', async ({ page }) => {
+    const errors = collectErrors(page);
+    // Given a failed auto-save is being announced, and another app on this
+    // shared origin has a tab of its own open,
+    const { other } = await openAFailingTabOnAFrozenClock(page, 'Refused Cup', {
+      prepare: () => page.evaluate(() => localStorage.setItem('another-app-on-this-origin', 'x'.repeat(1000))),
+      openOtherTab: anotherTab,
+    });
+    // and the browser now refuses the page's storage object itself (reading
+    // window.localStorage throws, as with a site's data blocked), each read counted,
+    await page.evaluate(() => {
+      window.storageReads = 0;
+      window.storageEventsSeen = 0;
+      window.addEventListener('storage', () => { window.storageEventsSeen++; });
+      Object.defineProperty(window, 'localStorage', {
+        configurable: true,
+        get: () => { window.storageReads++; throw new DOMException('Access is denied for this document.', 'SecurityError'); },
+      });
+    });
+
+    // when the other app frees its storage in its own, unrefused tab (a real
+    // storage event in this page), the Organizer changing nothing,
+    await other.evaluate(() => localStorage.removeItem('another-app-on-this-origin'));
+    await expect.poll(() => page.evaluate(() => window.storageEventsSeen)).toBe(1);
+    const reads = await page.evaluate(() => window.storageReads);
+    // then no retry is armed: past the retry delay the page has not tried to
+    // save (a retry would read the refused storage again),
+    await page.clock.runFor(RETRY_DELAY_MS * 1.5);
+    expect(await page.evaluate(() => window.storageReads)).toBe(reads);
+    // the warning stays,
+    await expectTheWarning(page);
+    // and the listener threw nothing.
+    expect(errors).toEqual([]);
+    await other.close();
+  });
+
   test('A save made while a retry is pending cancels the retry, which would only repeat it', async ({ page }) => {
     const errors = collectErrors(page);
     // Given storage still refuses the state and the warning is shown (the retry
