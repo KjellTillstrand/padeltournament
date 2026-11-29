@@ -364,10 +364,22 @@
     // skipped migration).
     migrateLegacyStorage();
 
-    // Update header when tournament name changes.
-    // DEFERRED: AB#105 (the rename is not auto-saved on input; the leave prompt covers only a shown warning, so a rename after storage fills can be lost without a prompt)
+    // The title follows the tournament name as it is typed. A rename of the
+    // running tournament is saved like any other change once it is committed
+    // (Enter, or leaving the field: the change event), so a rename storage refuses
+    // shows the auto-save warning, is retried, and makes leaving ask first (see
+    // reportAutoSave). What is stored is the name as typed, as every save of the
+    // state stores it; Save and Delete still check an unchecked name before they
+    // use it (checkedTournamentName).
+    // Before Start the name is saved by Start itself, not here: the name is most
+    // often committed by the press on Start, and a first failed save there would
+    // show the warning above the page between the press and the release, moving
+    // Start from under the pointer, so the click would be lost.
     document.getElementById("tournamentName").addEventListener("input", function () {
       document.getElementById("tournamentTitle").textContent = this.value || "Tournament Title";
+    });
+    document.getElementById("tournamentName").addEventListener("change", function () {
+      if (tournamentStarted) saveTournamentState();
     });
 
     // Save tournament state to localStorage. Before the initial restore has begun
