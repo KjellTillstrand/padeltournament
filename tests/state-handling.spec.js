@@ -4560,7 +4560,8 @@ test.describe('A visible warning when the auto-save fails', () => {
       await page.close({ runBeforeUnload: true });
       await expect.poll(() => prompts).toEqual(['beforeunload']);
       expect(page.isClosed()).toBe(false);
-      // then renamed the tournament (a change the name field does not save by itself),
+      // then renamed the tournament (typed, not yet committed: the name field
+      // saves a rename only once it is committed, on its change event),
       await page.click('#toggleSettingsBtn'); // the name is among the settings
       await page.fill('#tournamentName', 'After Cup');
       await expect(page.locator('#tournamentTitle')).toHaveText('After Cup');
@@ -4794,6 +4795,183 @@ test.describe('A visible warning when the auto-save fails', () => {
     // Organizer was never warned, and every change was saved), and the page closed.
     expect(warnings.some((w) => w.includes('Could not write localStorage value') && w.includes(STATE_KEY))).toBe(true);
     expect(prompts).toEqual([]);
+  });
+
+  // A rename is a change like any other (AB#105): in a running tournament the
+  // name field saves the state once the rename is committed (Enter, or leaving
+  // the field: its change event; before Start, Start saves the name itself),
+  // through the same auto-save, so a rename that cannot be saved shows the
+  // warning, arms the retry and the leave prompt, and is stored by the next save
+  // that works. The title still follows the name as it is typed.
+
+  test('R-STATE-PERSIST: a rename is saved once committed, with Enter or by leaving the field, the title following as it is typed', async ({ page }) => {
+    const errors = collectErrors(page);
+    const dialogs = collectDialogs(page);
+    await refuseStateWritesOnDemand(page);
+    await page.goto('/');
+    // Given a running tournament, saved under its name with the Save button,
+    await startTournament(page, 'Old Cup');
+    await page.click('#saveTournamentBtn');
+    await expect.poll(() => dialogs.length).toBe(1);
+    const savedList = await storedRaw(page, SAVED_TOURNAMENTS_KEY);
+    expect(savedList).toContain('Old Cup');
+    await page.click('#toggleSettingsBtn'); // the name is among the settings
+
+    // when the Organizer types a new name, the title follows it as it is typed,
+    await page.fill('#tournamentName', '');
+    await expect(page.locator('#tournamentTitle')).toHaveText('Tournament Title');
+    await page.locator('#tournamentName').pressSequentially('New Cup');
+    await expect(page.locator('#tournamentTitle')).toHaveText('New Cup');
+    // and once it is committed with Enter, the state is saved under it, nothing
+    // else changed, and the saved tournaments are left as they were (the
+    // auto-save never writes the saved list).
+    await page.press('#tournamentName', 'Enter');
+    await expect.poll(async () => (await storedJson(page, STATE_KEY)).tournamentName).toBe('New Cup');
+    expect(await storedRaw(page, SAVED_TOURNAMENTS_KEY)).toBe(savedList);
+
+    // A rename committed by leaving the field is saved the same way,
+    await page.fill('#tournamentName', 'Newer Cup');
+    await expect(page.locator('#tournamentTitle')).toHaveText('Newer Cup');
+    await page.locator('#tournamentName').blur();
+    await expect.poll(async () => (await storedJson(page, STATE_KEY)).tournamentName).toBe('Newer Cup');
+    const stored = await storedJson(page, STATE_KEY);
+    expect(stored.tournamentStarted).toBe(true);
+    expect(stored.currentRoundIndex).toBe(0);
+
+    // and reopening the app restores the tournament under the new name.
+    await page.reload();
+    await expect(page.locator('#tournamentTitle')).toHaveText('Newer Cup');
+    await expect(page.locator('#tournamentName')).toHaveValue('Newer Cup');
+    await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+    await expectNoWarning(page);
+    expect(dialogs).toEqual(['Tournament saved!']);
+    expect(errors).toEqual([]);
+  });
+
+  test('R-STATE-PERSIST: a rename after storage stops working, every earlier change saved, shows the warning, and leaving then asks first', async ({ page }) => {
+    const errors = collectErrors(page);
+    const prompts = [];
+    page.on('dialog', (dialog) => {
+      prompts.push(dialog.type());
+      if (dialog.type() === 'beforeunload') dialog.dismiss();
+      else dialog.accept();
+    });
+    // (on a frozen clock, as every leave test: no retry armed by a focus runs by itself)
+    await page.clock.install();
+    await refuseStateWritesOnDemand(page);
+    await page.goto('/');
+    // Given every change saved, no warning ever shown,
+    await startTournament(page, 'Quiet Cup');
+    await leftScore(page, 0).fill('10');
+    await expect.poll(async () => (await storedJson(page, STATE_KEY)).schedule.rounds[0].matches[0].result)
+      .toEqual({ left: '10', right: '14' });
+    await expectNoWarning(page);
+    const storedBefore = await storedRaw(page, STATE_KEY);
+    // and storage that refuses the state from now on,
+    await setStateWritesFailing(page, true);
+
+    // when the Organizer renames the tournament and commits the name,
+    await page.click('#toggleSettingsBtn'); // the name is among the settings
+    await page.fill('#tournamentName', 'Lost Cup');
+    await expectARefusedSave(page, () => page.press('#tournamentName', 'Enter'));
+
+    // then the rename's save was tried and refused, and the warning is shown,
+    await expectTheWarning(page);
+    await freezeTheClock(page);
+    expect(await storedRaw(page, STATE_KEY)).toBe(storedBefore);
+    await expect(page.locator('#tournamentTitle')).toHaveText('Lost Cup');
+
+    // and when the Organizer then closes the page, the save on leaving fails too
+    // and the Organizer is asked to confirm leaving: the rename is not lost silently.
+    const refused = await refusedStateWrites(page);
+    await page.close({ runBeforeUnload: true });
+    await expect.poll(() => prompts).toEqual(['beforeunload']);
+    expect(await refusedStateWrites(page)).toBeGreaterThan(refused);
+    expect(page.isClosed()).toBe(false);
+    await expect(page.locator('#tournamentName')).toHaveValue('Lost Cup');
+    await expectTheWarning(page);
+    expect(errors).toEqual([]);
+  });
+
+  test('R-STATE-PERSIST: a rename made while saves fail is stored by the retry once storage works, and a reload restores it', async ({ page }) => {
+    const errors = collectErrors(page);
+    await page.clock.install();
+    await refuseStateWritesOnDemand(page);
+    await page.goto('/');
+    // Given a running tournament whose only change since its last save is a
+    // rename that storage refused, the warning shown,
+    await startTournament(page, 'Before Cup');
+    const storedBefore = await storedRaw(page, STATE_KEY);
+    await setStateWritesFailing(page, true);
+    await page.click('#toggleSettingsBtn'); // the name is among the settings
+    await page.fill('#tournamentName', 'After Cup');
+    await expectARefusedSave(page, () => page.locator('#tournamentName').blur());
+    await expectTheWarning(page);
+    await freezeTheClock(page);
+    // and storage works again, the page not told,
+    await freeStorageQuietly(page, storedBefore);
+
+    // when the Organizer returns to the page,
+    await page.evaluate(() => window.dispatchEvent(new FocusEvent('focus')));
+    await runToTheRetryDelay(page);
+
+    // then the retry stores the new name and the warning clears,
+    await expectNoWarning(page);
+    expect((await storedJson(page, STATE_KEY)).tournamentName).toBe('After Cup');
+    // and reopening the app restores the tournament under it.
+    await page.reload(); // DEFERRED: AB#154 (reload-onto-forever-paused-clock)
+    await expectNoWarning(page);
+    await expect(page.locator('#tournamentTitle')).toHaveText('After Cup');
+    await expect(page.locator('#tournamentName')).toHaveValue('After Cup');
+    await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+    expect(errors).toEqual([]);
+  });
+
+  // The carve-out (AB#105): before Start the name field saves nothing when it is
+  // committed, because a first failed save there would show the warning and move
+  // Start from under the pointer; the press on Start saves the name instead.
+
+  test('R-STATE-PERSIST: a name committed before Start writes no state, and the press on Start saves it', async ({ page }) => {
+    const errors = collectErrors(page);
+    await refuseStateWritesOnDemand(page);
+    await page.goto('/');
+    await expect(page.locator('#startTournamentBtn')).toBeVisible();
+    // Given a setup not yet started and the writes of the state so far counted,
+    const before = await stateWriteAttempts(page);
+    // when the Organizer types a name and commits it, with Enter and by leaving the field,
+    await page.fill('#tournamentName', 'Typed Cup');
+    await page.press('#tournamentName', 'Enter');
+    await page.fill('#tournamentName', 'Typed Cup Two');
+    await page.locator('#tournamentName').blur();
+    // then the title follows it and no state was written,
+    await expect(page.locator('#tournamentTitle')).toHaveText('Typed Cup Two');
+    expect(await stateWriteAttempts(page)).toBe(before);
+    // and the press on Start writes the state, under that name.
+    await page.click('#startTournamentBtn');
+    await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+    await expect.poll(() => stateWriteAttempts(page)).toBeGreaterThan(before);
+    await expect.poll(async () => (await storedJson(page, STATE_KEY)).tournamentName).toBe('Typed Cup Two');
+    expect(errors).toEqual([]);
+  });
+
+  test('R-STATE-PERSIST: a rename typed before Start is stored by the press on Start, and a reload restores the renamed tournament', async ({ page }) => {
+    const errors = collectErrors(page);
+    await page.goto('/');
+    // Given a name typed and committed before Start, with storage working,
+    await page.fill('#tournamentName', 'Pre-Start Cup');
+    await page.press('#tournamentName', 'Enter');
+    await expect(page.locator('#tournamentTitle')).toHaveText('Pre-Start Cup');
+    // when the Organizer starts the tournament and reopens the app,
+    await page.click('#startTournamentBtn');
+    await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+    await expect.poll(async () => (await storedJson(page, STATE_KEY)).tournamentName).toBe('Pre-Start Cup');
+    await page.reload();
+    // then the running tournament is restored under the name.
+    await expect(page.locator('#tournamentTitle')).toHaveText('Pre-Start Cup');
+    await expect(page.locator('#tournamentName')).toHaveValue('Pre-Start Cup');
+    await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+    await expectNoWarning(page);
+    expect(errors).toEqual([]);
   });
 
   test('A legacy migration whose writes fail on load does not show the auto-save warning', async ({ page, context }) => {
@@ -5659,9 +5837,13 @@ test.describe('A visible warning when the auto-save fails', () => {
     await page.goto('/');
     await expect(page.locator('#tournamentTitle')).toHaveText('Older Cup');
     await expect(leftScore(page, 0)).toHaveValue('10');
-    // and renamed by the Organizer to "Fresh Cup", a name nothing is saved under,
+    // and renamed by the Organizer to "Fresh Cup", a name nothing is saved under
+    // (the rename committed and auto-saved first, AB#105, so that only Delete's
+    // own writes are counted),
     await page.fill('#tournamentName', 'Fresh Cup');
     await expect(page.locator('#tournamentTitle')).toHaveText('Fresh Cup');
+    await page.press('#tournamentName', 'Enter');
+    await expect.poll(async () => (await storedJson(page, STATE_KEY)).tournamentName).toBe('Fresh Cup');
     await countStorageWrites(page);
 
     // when the Organizer clicks Delete,
