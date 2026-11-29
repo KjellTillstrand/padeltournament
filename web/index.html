@@ -2868,8 +2868,9 @@
     // Accepted multi-tab risk (localStorage has no compare-and-set): a save
     // writes this tab's whole state, so a retry can overwrite a newer state
     // another tab has saved, or undo its removal of the state (Delete Tournament,
-    // New Tournament). The storage filter stops only the direct trigger: an event
-    // for the state's own keys. A retry still follows another tab's companion
+    // New Tournament). The storage filter stops only the direct triggers: an event
+    // for the state's own keys, and storage cleared (which removes the state with
+    // everything else). A retry still follows another tab's companion
     // write that frees room (Delete shrinks the saved list, a finished migration
     // removes the legacy value), or the Organizer's return to this tab, as any
     // save from a tab left open with older state already could. What AB#91 adds:
@@ -2890,25 +2891,48 @@
       autoSaveRetryTimer = null;
     }
     // Whether another tab's storage change can have made room for this tab's
-    // state: storage cleared, a key removed, or a value made shorter. A key added,
-    // grown or rewritten at its size frees nothing. The state's own keys never
-    // count: a removed or shorter state is another tab's Delete, New Tournament or
-    // newer save, which a retry would at once undo (resurrecting a deleted
-    // tournament) or overwrite. And a failing save of a pending legacy state
+    // state: in localStorage, where the state is saved, a key removed or a value
+    // made shorter. A change to sessionStorage (a frame of this page sharing its
+    // session storage) frees no room where the state is saved, and when
+    // localStorage itself cannot be reached there is nothing to retry into. A key
+    // added, grown or rewritten at its size frees nothing. The state's own keys
+    // never count: a removed or shorter state is another tab's Delete, New
+    // Tournament or newer save, which a retry would at once undo (resurrecting a
+    // deleted tournament) or overwrite. Nor does clearing the storage (an event
+    // whose key is null): it removes the state too, and a retry would only write
+    // back what was just cleared; the warning stays until the Organizer's next
+    // change or return to the page. And a failing save of a pending legacy state
     // writes and then removes the migrated marker, so two failing tabs answering
     // each other's marker would retry for as long as both fail.
-    // DEFERRED: AB#106 (storageArea check; storage clear writes the cleared state back)
+    // A shorter value is measured in UTF-16 code units (a string's length), only
+    // a proxy for the bytes it frees: browsers count and encode storage quota in
+    // their own ways, so a shortened value may free less room than this suggests,
+    // or none. A retry that still fails changes nothing.
     function storageChangeMayFreeRoom(event) {
+      let area;
+      try {
+        area = window.localStorage;
+      } catch (err) {
+        return false; // storage refused (see isStorageRefusal): nowhere to save into
+      }
+      if (area == null || event.storageArea !== area) return false;
+      if (event.key === null) return false; // the storage cleared, the state with it
       if (event.key === STATE_KEY || event.key === STATE_MIGRATED_KEY) return false;
-      return event.key === null || event.newValue === null ||
+      return event.newValue === null ||
         (event.oldValue !== null && event.newValue.length < event.oldValue.length);
     }
     window.addEventListener("storage", function (event) {
       if (storageChangeMayFreeRoom(event)) retryFailedAutoSave();
     });
     window.addEventListener("focus", retryFailedAutoSave);
+    // Back to the page from the back/forward cache. On a Chromium-based browser a
+    // restore fires visibilitychange (visible) first, which has already armed the
+    // retry that this one joins (observed in Microsoft Edge, AB#106). Kept for
+    // the browsers whose restore order could not be checked (Firefox, Safari:
+    // Playwright's test browsers do not restore from that cache), at no cost,
+    // since a trigger arriving while a retry is pending joins it.
     window.addEventListener("pageshow", function (event) {
-      if (event.persisted) retryFailedAutoSave(); // back to the page from the back/forward cache
+      if (event.persisted) retryFailedAutoSave();
     });
     // Leaving the page (switching away, or the page being hidden for good) while
     // saves fail: try once more, at once, as the page may be frozen or discarded
