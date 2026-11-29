@@ -4927,6 +4927,53 @@ test.describe('A visible warning when the auto-save fails', () => {
     expect(errors).toEqual([]);
   });
 
+  // The carve-out (AB#105): before Start the name field saves nothing when it is
+  // committed, because a first failed save there would show the warning and move
+  // Start from under the pointer; the press on Start saves the name instead.
+
+  test('R-STATE-PERSIST: a name committed before Start writes no state, and the press on Start saves it', async ({ page }) => {
+    const errors = collectErrors(page);
+    await refuseStateWritesOnDemand(page);
+    await page.goto('/');
+    await expect(page.locator('#startTournamentBtn')).toBeVisible();
+    // Given a setup not yet started and the writes of the state so far counted,
+    const before = await stateWriteAttempts(page);
+    // when the Organizer types a name and commits it, with Enter and by leaving the field,
+    await page.fill('#tournamentName', 'Typed Cup');
+    await page.press('#tournamentName', 'Enter');
+    await page.fill('#tournamentName', 'Typed Cup Two');
+    await page.locator('#tournamentName').blur();
+    // then the title follows it and no state was written,
+    await expect(page.locator('#tournamentTitle')).toHaveText('Typed Cup Two');
+    expect(await stateWriteAttempts(page)).toBe(before);
+    // and the press on Start writes the state, under that name.
+    await page.click('#startTournamentBtn');
+    await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+    await expect.poll(() => stateWriteAttempts(page)).toBeGreaterThan(before);
+    await expect.poll(async () => (await storedJson(page, STATE_KEY)).tournamentName).toBe('Typed Cup Two');
+    expect(errors).toEqual([]);
+  });
+
+  test('R-STATE-PERSIST: a rename typed before Start is stored by the press on Start, and a reload restores the renamed tournament', async ({ page }) => {
+    const errors = collectErrors(page);
+    await page.goto('/');
+    // Given a name typed and committed before Start, with storage working,
+    await page.fill('#tournamentName', 'Pre-Start Cup');
+    await page.press('#tournamentName', 'Enter');
+    await expect(page.locator('#tournamentTitle')).toHaveText('Pre-Start Cup');
+    // when the Organizer starts the tournament and reopens the app,
+    await page.click('#startTournamentBtn');
+    await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+    await expect.poll(async () => (await storedJson(page, STATE_KEY)).tournamentName).toBe('Pre-Start Cup');
+    await page.reload();
+    // then the running tournament is restored under the name.
+    await expect(page.locator('#tournamentTitle')).toHaveText('Pre-Start Cup');
+    await expect(page.locator('#tournamentName')).toHaveValue('Pre-Start Cup');
+    await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+    await expectNoWarning(page);
+    expect(errors).toEqual([]);
+  });
+
   test('A legacy migration whose writes fail on load does not show the auto-save warning', async ({ page, context }) => {
     const errors = collectErrors(page);
     // Given a tournament and a saved list under the legacy keys only,
