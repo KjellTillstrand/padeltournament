@@ -4058,8 +4058,9 @@ test.describe('A visible warning when the auto-save fails', () => {
 
   // Retrying a failed save. Once storage works again, the page is not told: it
   // saves nothing until it has a reason to try. While the warning is shown it
-  // tries when another tab frees some of this origin's storage (removes or
-  // shortens a value other than the state's own) and when the Organizer returns
+  // tries when another tab frees some of this origin's localStorage (removes or
+  // shortens a value other than the state's own; clearing it all, which removes
+  // the state too, is no trigger) and when the Organizer returns
   // to the page, without waiting for a further change; such a retry waits a
   // second, the triggers arriving meanwhile join it, and any other save cancels
   // it. It also tries, at once, each time the page is hidden or left.
@@ -4312,13 +4313,13 @@ test.describe('A visible warning when the auto-save fails', () => {
           { childList: true, characterData: true, subtree: true, attributes: true });
     });
     const refused = await refusedStateWrites(page);
-    // Storage events that free room, as another tab's would (a value shortened,
-    // a key removed): each is a trigger on its own.
+    // Storage events that free room, as another tab's would (a value of this
+    // origin's localStorage shortened, a key removed): each is a trigger on its own.
     const freeingStorageEvents = () => page.evaluate(() => {
       for (let i = 0; i < 20; i++) {
         window.dispatchEvent(new StorageEvent('storage', i % 2
-          ? { key: 'elsewhere', oldValue: 'ab', newValue: 'a' }
-          : { key: 'elsewhere', oldValue: 'a', newValue: null }));
+          ? { key: 'elsewhere', oldValue: 'ab', newValue: 'a', storageArea: localStorage }
+          : { key: 'elsewhere', oldValue: 'a', newValue: null, storageArea: localStorage }));
       }
     });
     const returnsToThePage = () => page.evaluate(() => {
@@ -4512,6 +4513,148 @@ test.describe('A visible warning when the auto-save fails', () => {
     expect(errors).toEqual([]);
   });
 
+  // Another tab clearing the site's storage (localStorage.clear(): a storage
+  // event with no key) removes the tournament state itself, so a retry would
+  // only write back what was just cleared: it is no trigger. The warning stays
+  // until the next save that works, which writes the state back: the
+  // Organizer's next change or return to the page (the two variants here),
+  // hiding or leaving the page, or a later storage change that frees room.
+  for (const [then, description] of [['change', 'the next change'], ['return', 'a return to the page']]) {
+    test(`R-STATE-PERSIST: another tab clearing the site's storage does not retry the failed save, which waits for ${description}`, async ({ page }) => {
+      const errors = collectErrors(page);
+      // Given a failed auto-save is being announced (another app on this shared
+      // origin holds a value, and has a tab open), and storage is freed (so a
+      // retry here would work),
+      const { storedBefore, other } = await openAFailingTabOnAFrozenClock(page, 'Cleared Cup', {
+        prepare: () => page.evaluate(() => localStorage.setItem('another-app-on-this-origin', 'x'.repeat(1000))),
+        openOtherTab: anotherTab,
+      });
+      await freeStorageQuietly(page, storedBefore);
+      const attempts = await stateWriteAttempts(page);
+      await page.evaluate(() => {
+        window.storageEventsSeen = [];
+        window.addEventListener('storage', (event) => { window.storageEventsSeen.push(event.key); });
+      });
+
+      // when another tab clears the site's storage, the Organizer changing nothing,
+      await other.evaluate(() => localStorage.clear());
+      await expect.poll(() => page.evaluate(() => window.storageEventsSeen)).toEqual([null]);
+      await other.close();
+      // then no save is tried: past the retry delay nothing was attempted, the
+      // cleared state is not written back, and the warning stays.
+      await page.clock.runFor(RETRY_DELAY_MS * 1.5);
+      expect(await stateWriteAttempts(page)).toBe(attempts);
+      expect(await storedRaw(page, STATE_KEY)).toBeNull();
+      await expectTheWarning(page);
+      await expect(leftScore(page, 0)).toHaveValue('10');
+
+      if (then === 'change') {
+        // And the Organizer's next change saves the whole state, and clears the warning.
+        await leftScore(page, 1).fill('20');
+        await expectNoWarning(page);
+        expect(await stateWriteAttempts(page)).toBeGreaterThan(attempts);
+        const results = (await storedJson(page, STATE_KEY)).schedule.rounds[0].matches.map((m) => m.result);
+        expect(results.slice(0, 2)).toEqual([{ left: '10', right: '14' }, { left: '20', right: '4' }]);
+      } else {
+        // And the Organizer's return to the page retries it, which saves the
+        // score entered while saving failed, and clears the warning.
+        await page.evaluate(() => window.dispatchEvent(new FocusEvent('focus')));
+        await runToTheRetryDelay(page);
+        await expectNoWarning(page);
+        expect(await stateWriteAttempts(page)).toBe(attempts + 1);
+        await expectTheScoreSavedAndRestored(page);
+      }
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test('R-STATE-PERSIST: a change to session storage, which holds no tournament state, does not retry the failed save', async ({ page }) => {
+    const errors = collectErrors(page);
+    // Given a failed auto-save is being announced, and storage is freed (so a
+    // retry here would work), and a frame of this origin in the page, whose
+    // storage changes reach the page as storage events: another tab's session
+    // storage is that tab's own and never reaches this one, so a frame of this
+    // page, sharing its session storage, is where such an event comes from.
+    // Another app on this shared origin holds a value in each storage.
+    const { storedBefore } = await openAFailingTabOnAFrozenClock(page, 'Session Cup', {
+      prepare: () => page.evaluate(async () => {
+        sessionStorage.setItem('another-app-on-this-origin', 'x'.repeat(1000));
+        localStorage.setItem('another-app-on-this-origin', 'x'.repeat(1000));
+        const frame = document.createElement('iframe');
+        frame.src = '/css/style.css';
+        await new Promise((resolve) => { frame.onload = resolve; document.body.appendChild(frame); });
+      }),
+    });
+    await freeStorageQuietly(page, storedBefore);
+    const attempts = await stateWriteAttempts(page);
+    await page.evaluate(() => {
+      window.storageEventsSeen = [];
+      window.addEventListener('storage', (event) => {
+        window.storageEventsSeen.push(event.storageArea === sessionStorage ? 'session'
+          : event.storageArea === localStorage ? 'local' : 'other');
+      });
+    });
+    const frame = page.frame({ url: /\/css\/style\.css$/ });
+
+    // when the frame removes its session value (room freed, but in session
+    // storage, where the tournament state is never saved),
+    await frame.evaluate(() => sessionStorage.removeItem('another-app-on-this-origin'));
+    await expect.poll(() => page.evaluate(() => window.storageEventsSeen)).toEqual(['session']);
+    // then no save is tried: past the retry delay nothing was attempted, and
+    // the warning stays,
+    await page.clock.runFor(RETRY_DELAY_MS * 1.5);
+    expect(await stateWriteAttempts(page)).toBe(attempts);
+    expect(await storedRaw(page, STATE_KEY)).toBe(storedBefore);
+    await expectTheWarning(page);
+
+    // and when the same frame removes its localStorage value, the Organizer
+    // changing nothing, that frees room where the state is saved: the retry runs,
+    await frame.evaluate(() => localStorage.removeItem('another-app-on-this-origin'));
+    await expect.poll(() => page.evaluate(() => window.storageEventsSeen)).toEqual(['session', 'local']);
+    await runToTheRetryDelay(page);
+    // the warning is no longer shown,
+    await expectNoWarning(page);
+    // and progress is saved: the score entered while saving failed is stored and restored.
+    await expectTheScoreSavedAndRestored(page);
+    expect(errors).toEqual([]);
+  });
+
+  test('R-STATE-PERSIST: a storage event while the storage object is refused counts nothing: no retry, no error, the warning stays', async ({ page }) => {
+    const errors = collectErrors(page);
+    // Given a failed auto-save is being announced, and another app on this
+    // shared origin has a tab of its own open,
+    const { other } = await openAFailingTabOnAFrozenClock(page, 'Refused Cup', {
+      prepare: () => page.evaluate(() => localStorage.setItem('another-app-on-this-origin', 'x'.repeat(1000))),
+      openOtherTab: anotherTab,
+    });
+    // and the browser now refuses the page's storage object itself (reading
+    // window.localStorage throws, as with a site's data blocked), each read counted,
+    await page.evaluate(() => {
+      window.storageReads = 0;
+      window.storageEventsSeen = 0;
+      window.addEventListener('storage', () => { window.storageEventsSeen++; });
+      Object.defineProperty(window, 'localStorage', {
+        configurable: true,
+        get: () => { window.storageReads++; throw new DOMException('Access is denied for this document.', 'SecurityError'); },
+      });
+    });
+
+    // when the other app frees its storage in its own, unrefused tab (a real
+    // storage event in this page), the Organizer changing nothing,
+    await other.evaluate(() => localStorage.removeItem('another-app-on-this-origin'));
+    await expect.poll(() => page.evaluate(() => window.storageEventsSeen)).toBe(1);
+    const reads = await page.evaluate(() => window.storageReads);
+    // then no retry is armed: past the retry delay the page has not tried to
+    // save (a retry would read the refused storage again),
+    await page.clock.runFor(RETRY_DELAY_MS * 1.5);
+    expect(await page.evaluate(() => window.storageReads)).toBe(reads);
+    // the warning stays,
+    await expectTheWarning(page);
+    // and the listener threw nothing.
+    expect(errors).toEqual([]);
+    await other.close();
+  });
+
   test('A save made while a retry is pending cancels the retry, which would only repeat it', async ({ page }) => {
     const errors = collectErrors(page);
     // Given storage still refuses the state and the warning is shown (the retry
@@ -4658,8 +4801,8 @@ test.describe('A visible warning when the auto-save fails', () => {
     await page.evaluate(() => {
       for (let i = 0; i < 3; i++) {
         window.dispatchEvent(new StorageEvent('storage', i % 2
-          ? { key: 'elsewhere', oldValue: 'ab', newValue: 'a' }
-          : { key: 'elsewhere', oldValue: 'a', newValue: null }));
+          ? { key: 'elsewhere', oldValue: 'ab', newValue: 'a', storageArea: localStorage }
+          : { key: 'elsewhere', oldValue: 'a', newValue: null, storageArea: localStorage }));
       }
       for (let i = 0; i < 2; i++) document.dispatchEvent(new Event('visibilitychange'));
       window.dispatchEvent(new FocusEvent('focus'));
