@@ -309,6 +309,36 @@ test.describe('R-TOURNAMENT-STORE: Saving, loading and deleting tournaments', ()
     expect(stored.tournamentStarted).toBe(false);
   });
 
+  // AB#118 binding pass: a setup is not a tournament that has started, so no
+  // save is its own: Delete never resets it, whatever it is named.
+  // @verifies REQ-11
+  test('R-TOURNAMENT-STORE: Deleting a saved tournament leaves a setup that has not started as it is, drafts and all', async ({ page }) => {
+    const organizer = theOrganizer(page);
+    const dialogs = recordDialogs(page);
+    // Given "Old Cup" is among the saved tournaments,
+    await organizer.attemptsTo(SaveOldCupThenStartANewSetup(dialogs));
+    // and a setup not yet started, named "Old Cup" like the save, with a draft in it,
+    await page.fill('#tournamentName', 'Old Cup');
+    await page.selectOption('#globalTotalPoints', '32');
+    await organizer.attemptsTo(NameAPlayer(0, 'Draft Player'));
+
+    // when the Organizer selects "Old Cup" in the list and deletes,
+    await organizer.attemptsTo(SelectTheSavedTournament('Old Cup'));
+    await page.click('#deleteTournamentBtn');
+
+    // then "Old Cup" is deleted,
+    await expect.poll(() => dialogs.length).toBe(5);
+    await page.evaluate(() => true); // runs only once the click's handler has returned
+    expect(dialogs.slice(3)).toEqual(deleteDialogs('Old Cup'));
+    expect(await organizer.asksFor(SavedTournamentNames)).toEqual([]);
+    // and the setup is not reset: its drafts stay, and it has not started.
+    await expect(page.locator('#tournamentName')).toHaveValue('Old Cup');
+    await expect(page.locator('#globalTotalPoints')).toHaveValue('32');
+    await expect(page.locator('#playerInput_0')).toHaveValue('Draft Player');
+    await expect(page.locator('#startTournamentBtn')).toBeEnabled();
+    await expect(page.locator('#tournamentContainer .round')).toHaveCount(0);
+  });
+
   // @verifies REQ-11
   test('R-TOURNAMENT-STORE: Starting anew offers to keep the current tournament', async ({ page }) => {
     const organizer = theOrganizer(page);
