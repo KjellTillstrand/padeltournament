@@ -246,11 +246,14 @@
     // The name the running tournament started under when Start could not check
     // it against the saved tournaments (getUniqueTournamentName), or null: it may
     // be a saved tournament's name. While the name input holds this name, Save
-    // and Delete check it before they write the saved list (checkedTournamentName);
-    // any other name the Organizer types is saved and deleted by name, as usual.
+    // checks it before it writes the saved list (checkedTournamentName), and
+    // Delete checks it before it takes the running tournament for the save it
+    // deletes (isRunningTournamentSave); any other name the Organizer types is
+    // saved by name, as usual.
     // Set by Start; cleared by a Start that read the list, by Load, by dropping
-    // the tournament held (resetTournamentMemory: New Tournament, Delete) and once
-    // the name is checked (adoptCheckedTournamentName).
+    // the tournament held (resetTournamentMemory: New Tournament, a Delete of the
+    // running tournament's save) and once the name is checked
+    // (adoptCheckedTournamentName).
     let uncheckedTournamentName = null;
     // The text of the auto-save warning (see reportAutoSave). It states only what
     // is known: the changes are not being saved now, and the next auto-save that
@@ -261,7 +264,8 @@
     // stays until a save has worked, so while it shows, nothing is saved.
     // It names no cause (a failed write may be full or blocked storage, or a state
     // that cannot be serialized) and points at no in-app action: the only way the
-    // app frees storage, Delete Tournament, also resets the running tournament.
+    // app frees storage, Delete Tournament, deletes a saved tournament (and
+    // resets the running tournament when it is the one deleted).
     const AUTO_SAVE_WARNING = "Scores and other changes are not being saved in this browser right now. " +
       "Keep this page open: saving is tried again when you change something or return to this page, and this warning disappears once a save works.";
 
@@ -371,7 +375,7 @@
     // shows the auto-save warning, is retried, and makes leaving ask first (see
     // reportAutoSave). What is stored is the name as typed, as every save of the
     // state stores it; Save and Delete still check an unchecked name before they
-    // use it (checkedTournamentName).
+    // use it (checkedTournamentName, isRunningTournamentSave).
     // Before Start the name is saved by Start itself, not here: the name is most
     // often committed by the press on Start, and a first failed save there would
     // show the warning above the page between the press and the release, moving
@@ -801,7 +805,7 @@
         return false;
       }
       const savedTournaments = read.list;
-      const typedName = document.getElementById("tournamentName").value.trim() || "Unnamed Tournament";
+      const typedName = typedTournamentName();
       const tournamentName = checkedTournamentName(typedName, savedTournaments);
       const savedTournament = {
         tournamentName: tournamentName,
@@ -874,36 +878,41 @@
       }
     }
 
-    // Delete tournament: the save under the name typed or, for the name that went
-    // unchecked at Start, under the unique name it is checked to
-    // (checkedTournamentName). That name is only used, never adopted: a Delete
-    // that goes ahead resets the tournament anyway. When nothing is saved under
-    // the name, Delete says so (alertNothingSaved) and does nothing more: no
-    // confirmation, no write, no reset. That is always so for a name still
-    // unchecked, as its unique name is one no save has.
+    // Delete tournament: the saved tournament selected in the list
+    // (#savedTournamentSelect), never the name in the name input (AB#118). It is
+    // deleted under the name the list shows for it (selectedSavedTournamentName),
+    // so the confirmation names the save that is deleted.
     // Storage that refuses the saved list's read refuses the Delete, with an
-    // alert, before the confirmation, or after it: a refused read writes and
-    // resets nothing. The result of the write is not checked: a write that fails
-    // after a read that worked still resets the tournament (tracked on AB#160).
+    // alert, before anything else (blocked storage also leaves the list empty, and
+    // is reported as what it is), or after the confirmation: a refused read writes
+    // and resets nothing. With no saved tournament selected (the list lists none),
+    // Delete says so (alertNothingSelected) rather than guess, and does nothing
+    // more. When nothing is saved under the selected name (another tab deleted it
+    // since the list was shown), Delete says so (alertNothingSaved) and does
+    // nothing more. Neither asks a confirmation, writes or resets.
     // The list is read again once the Organizer has confirmed, and the save is
     // deleted from that fresh list, so a save another tab made while the
     // confirmation was open is kept, and a save it deleted meanwhile is found
     // gone (alertNothingSaved).
+    // The running tournament is reset only when the save deleted is its own
+    // (isRunningTournamentSave); deleting any other save leaves it as it is. The
+    // result of the write is not checked: a write that fails after a read that
+    // worked still resets the running tournament when it was the one deleted
+    // (tracked on AB#160).
     // Accepted multi-tab risk (localStorage has no compare-and-set): another tab
-    // may save under the checked name while the confirmation is open; that save
+    // may save under the selected name while the confirmation is open; that save
     // is then the one deleted.
     function deleteTournament() {
-      const typedName = document.getElementById("tournamentName").value.trim();
-      if (!typedName) {
-        alert("No tournament name provided.");
-        return;
-      }
       const read = readSavedTournaments();
       if (!read.ok) {
         alertStorageBlocked("deleted");
         return;
       }
-      const tournamentName = checkedTournamentName(typedName, read.list);
+      const tournamentName = selectedSavedTournamentName();
+      if (tournamentName === null) {
+        alertNothingSelected();
+        return;
+      }
       if (!isSavedUnder(tournamentName, read.list)) {
         alertNothingSaved(tournamentName);
         return;
@@ -918,11 +927,37 @@
         alertNothingSaved(tournamentName);
         return;
       }
+      const deletesRunningTournament = isRunningTournamentSave(tournamentName, current.list);
       const savedTournaments = current.list.filter(t => t.tournamentName !== tournamentName);
       writeAppValue(SAVED_TOURNAMENTS_KEY, savedTournaments);
       populateSavedTournamentDropdown();
-      resetTournamentState();
+      if (deletesRunningTournament) resetTournamentState();
       alert(`Tournament "${tournamentName}" deleted!`);
+    }
+
+    // The name of the saved tournament selected in the list, as the list shows
+    // it (populateSavedTournamentDropdown), or null when none is selected.
+    function selectedSavedTournamentName() {
+      const option = document.getElementById("savedTournamentSelect").selectedOptions[0];
+      const name = option ? option.dataset.tournamentName : undefined;
+      return typeof name === "string" ? name : null;
+    }
+
+    // Whether name, a save's in savedTournaments (the saved list the action has
+    // read), is the running tournament's own save: a tournament has started (a
+    // setup is not saved) and Save would store it under name, the name input's
+    // name checked as Save checks it (checkedTournamentName). A name still
+    // unchecked is checked to a unique name, one no save has: an older save of
+    // the same name is not the running tournament's.
+    function isRunningTournamentSave(name, savedTournaments) {
+      return tournamentStarted && checkedTournamentName(typedTournamentName(), savedTournaments) === name;
+    }
+
+    // The name Save stores the running tournament under, before it is checked
+    // (checkedTournamentName): the name input's, trimmed; a blank one is
+    // "Unnamed Tournament".
+    function typedTournamentName() {
+      return document.getElementById("tournamentName").value.trim() || "Unnamed Tournament";
     }
 
     // Whether one of savedTournaments is saved under name.
@@ -935,6 +970,11 @@
       alert(`Nothing is saved under '${name}'`);
     }
 
+    // Tell the Organizer that Delete found no saved tournament selected.
+    function alertNothingSelected() {
+      alert("No saved tournament is selected, so nothing was deleted.");
+    }
+
     // Start's name: { name, checked }. name is baseName, or, when a saved
     // tournament already has that name, baseName with the first free "-<n>"
     // suffix (uniqueNameAmong). When storage refuses the saved list's read
@@ -943,31 +983,32 @@
     // Start must not fail for it, and nothing is written from it; the tournament
     // starts, its auto-save fails and the auto-save warning shows. Start then
     // keeps the name as uncheckedTournamentName, and Save and Delete check it
-    // before they write the saved list (checkedTournamentName), so neither
-    // replaces nor deletes an older saved tournament of that name once storage
-    // works again. Any other error,
+    // before they use it (checkedTournamentName), so Save never replaces an older
+    // saved tournament of that name once storage works again, nor does Delete of
+    // that older save reset the running tournament. Any other error,
     // reading storage or past the read (the migration lookup or the copy layer:
     // readSavedTournamentsFrom), is a bug, no storage refusal, and is thrown: it
     // must never switch the check off. (An unparsable list throws nothing:
     // parseStoredJson logs it and the list reads as empty.)
     // Accepted residual risk: the unchecked name is held in memory only. Once
     // storage works again the auto-save stores that name, so after a reload (or
-    // in another tab) before a Save or Delete has checked it, the name is taken
-    // for a checked one: Save may then replace, and Delete delete, a saved
-    // tournament of that name.
+    // in another tab) before a Save has checked it, the name is taken for a
+    // checked one: Save may then replace a saved tournament of that name, and a
+    // Delete of that save resets the running tournament.
     function getUniqueTournamentName(baseName) {
       const read = readSavedTournaments();
       if (!read.ok) return { name: baseName, checked: false };
       return { name: uniqueNameAmong(baseName, read.list), checked: true };
     }
 
-    // The name Save or Delete is to write the saved list under, given typedName,
-    // the name the name input holds, and savedTournaments, the saved list the
-    // action has read (readSavedTournaments): typedName, unless it is the
-    // name that went unchecked at Start (uncheckedTournamentName). That one is
-    // checked now, as Start would have: the result is the unique name
-    // (uniqueNameAmong), so that neither replaces nor deletes an older saved
-    // tournament of the same name.
+    // The name Save is to write the saved list under, given typedName, the name
+    // the name input holds, and savedTournaments, the saved list the action has
+    // read (readSavedTournaments): typedName, unless it is the name that went
+    // unchecked at Start (uncheckedTournamentName). That one is checked now, as
+    // Start would have: the result is the unique name (uniqueNameAmong), so that
+    // Save never replaces an older saved tournament of the same name, and Delete
+    // never takes that older save for the running tournament's own
+    // (isRunningTournamentSave).
     // Neither the app's tournament state nor the saved list is changed here. Save
     // adopts the result once its write has worked (adoptCheckedTournamentName);
     // Delete only uses it. Storage that still refuses the saved list refuses the
@@ -1102,6 +1143,7 @@
       savedTournaments.forEach((tournament, index) => {
         const option = document.createElement("option");
         option.value = index;
+        option.dataset.tournamentName = tournament.tournamentName; // what Delete deletes
         option.textContent = tournament.tournamentName + " (Saved: " + formatSavedAt(tournament.savedAt) + ")";
         dropdown.appendChild(option);
       });

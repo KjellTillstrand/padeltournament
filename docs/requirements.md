@@ -47,7 +47,7 @@ This document outlines the functional and non-functional requirements for the Pa
 - **Start Tournament:**  
   - When starting the tournament, the application validates that a tournament name is provided (and auto-generates a unique name if necessary).
   - In Americano, the player names are randomized when the tournament starts: they are shuffled onto the schedule's player positions. Mexicano does not shuffle the names; its randomness is the round-1 draw (see Mexicano Round Lifecycle below).
-  - The settings are disabled and hidden from view once the tournament starts.
+  - Once the tournament starts, the settings panel is hidden and its setup choices are locked: the format, the schedule or player count, the points total, the player names and the "Start Tournament" button are disabled. The "Tournament Settings" button reopens the panel during play; there the tournament name, the court names and the saved-tournament controls (the list, "Load Tournament" and "Delete Tournament") stay usable.
 - **Round Navigation:**  
   - The interface displays the current round along with navigation controls.
   - The round header includes:
@@ -65,6 +65,7 @@ This document outlines the functional and non-functional requirements for the Pa
   - Americano is unaffected: every round's scores stay editable.
 - **Tournament Control Functions:**  
   - The user can save, load, and delete tournaments: "Save Tournament" is in the round header; loading and deleting a saved tournament are in the settings panel (reopened during play with the "Tournament Settings" button).
+  - Load and Delete act on the saved tournament selected in the list, not on the name in the tournament name field. Delete asks for confirmation, naming the selected tournament, and resets the running tournament only when the deleted save is the running tournament's own; deleting any other saved tournament leaves the running tournament as it is. With no saved tournament selected, or nothing saved any more under the selected name, Delete says so and deletes nothing.
   - The "New Tournament" function offers an option to save the current tournament before clearing the state for a new setup.
 
 ### 6. Standings and Tiebreak

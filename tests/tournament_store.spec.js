@@ -1,6 +1,6 @@
 // tests/tournament_store.spec.js
 const { test, expect } = require('@playwright/test');
-const { SAVED_TOURNAMENTS_KEY } = require('./storage-keys');
+const { SAVED_TOURNAMENTS_KEY, STATE_KEY } = require('./storage-keys');
 
 // --- Screenplay kernel (Actor / Task / Question) ---
 class Actor {
@@ -171,6 +171,142 @@ test.describe('R-TOURNAMENT-STORE: Saving, loading and deleting tournaments', ()
 
     // Then "Spring Cup" shall no longer appear among the saved tournaments.
     expect(await organizer.asksFor(SavedTournamentNames)).not.toContain('Spring Cup');
+  });
+
+  // AB#118: Delete acts on the saved tournament selected in the list, not on
+  // the name in the Tournament Name field, and resets the running tournament
+  // only when the save it deletes is the running tournament's own.
+  // Every dialog is recorded as "<type>: <message>" and accepted, except the
+  // offer to save before a new tournament, which is declined.
+  const recordDialogs = (page) => {
+    const dialogs = [];
+    page.on('dialog', (dialog) => {
+      dialogs.push(`${dialog.type()}: ${dialog.message()}`);
+      if (dialog.message().startsWith('Do you want to save the current tournament')) dialog.dismiss();
+      else dialog.accept();
+    });
+    return dialogs;
+  };
+  // "Old Cup" saved, then a new setup (not saving again): its dialogs are the first three.
+  const SaveOldCupThenStartANewSetup = (dialogs) => async (actor) => {
+    await actor.page.fill('#tournamentName', 'Old Cup');
+    await actor.page.click('#startTournamentBtn');
+    await expect(actor.page.locator('.round-header .left')).toHaveText('Round 1');
+    await actor.page.click('#saveTournamentBtn');
+    await expect.poll(() => dialogs.length).toBe(1);
+    await actor.page.click('#newTournamentBtn');
+    await expect.poll(() => dialogs.length).toBe(3);
+    await expect(actor.page.locator('#startTournamentBtn')).toBeEnabled();
+    expect(dialogs).toEqual([
+      'alert: Tournament saved!',
+      'confirm: Do you want to save the current tournament before creating a new one?',
+      'alert: Ready for a new tournament!',
+    ]);
+  };
+  const StartAndScoreTheTournament = (tournamentName) => async (actor) => {
+    await actor.page.fill('#tournamentName', tournamentName);
+    await actor.page.click('#startTournamentBtn');
+    await expect(actor.page.locator('.round-header .left')).toHaveText('Round 1');
+    await actor.page.locator('.result-overlay-left input').first().fill('10');
+    await expect(actor.page.locator('.result-overlay-right input').first()).toHaveValue('14');
+  };
+  const SelectTheSavedTournament = (tournamentName) => async (actor) => {
+    const dropdown = actor.page.locator('#savedTournamentSelect');
+    const value = await dropdown.locator('option', { hasText: tournamentName }).getAttribute('value');
+    await dropdown.selectOption(value);
+  };
+  const deleteDialogs = (name) => [
+    `confirm: Are you sure you want to delete "${name}"? Your secret sauce will vanish forever!`,
+    `alert: Tournament "${name}" deleted!`,
+  ];
+  const expectTheRunningTournament = async (page, name) => {
+    await expect(page.locator('#tournamentTitle')).toHaveText(name);
+    await expect(page.locator('#tournamentName')).toHaveValue(name);
+    await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+    await expect(page.locator('.result-overlay-left input').first()).toHaveValue('10');
+    await expect(page.locator('.result-overlay-right input').first()).toHaveValue('14');
+    await expect(page.locator('#startTournamentBtn')).toBeDisabled();
+  };
+
+  // @verifies REQ-11
+  test('R-TOURNAMENT-STORE: Delete removes the saved tournament selected in the list, not the one named in the Tournament Name field', async ({ page }) => {
+    const organizer = theOrganizer(page);
+    const dialogs = recordDialogs(page);
+    // Given "Old Cup" is among the saved tournaments,
+    await organizer.attemptsTo(SaveOldCupThenStartANewSetup(dialogs));
+    // and a tournament "Other Cup" is running, never saved,
+    await organizer.attemptsTo(StartAndScoreTheTournament('Other Cup'));
+
+    // when the Organizer selects "Old Cup" in the list and deletes,
+    await organizer.attemptsTo(OpenTheSettings, SelectTheSavedTournament('Old Cup'));
+    await page.click('#deleteTournamentBtn');
+
+    // then "Old Cup", as confirmed, is deleted,
+    await expect.poll(() => dialogs.length).toBe(5);
+    await page.evaluate(() => true); // runs only once the click's handler has returned
+    expect(dialogs.slice(3)).toEqual(deleteDialogs('Old Cup'));
+    expect(await organizer.asksFor(SavedTournamentNames)).toEqual([]);
+    await expect(page.locator('#savedTournamentSelect option')).toHaveCount(0);
+    // and "Other Cup", which was not deleted, runs on as it was.
+    await expectTheRunningTournament(page, 'Other Cup');
+  });
+
+  // @verifies REQ-11
+  test('R-TOURNAMENT-STORE: Deleting another saved tournament keeps the running tournament and its save', async ({ page }) => {
+    const organizer = theOrganizer(page);
+    const dialogs = recordDialogs(page);
+    // Given "Old Cup" is among the saved tournaments,
+    await organizer.attemptsTo(SaveOldCupThenStartANewSetup(dialogs));
+    // and a tournament "Running Cup" is running, saved too,
+    await organizer.attemptsTo(StartAndScoreTheTournament('Running Cup'));
+    await page.click('#saveTournamentBtn');
+    await expect.poll(() => dialogs.length).toBe(4);
+    expect(dialogs[3]).toBe('alert: Tournament saved!');
+
+    // when the Organizer selects "Old Cup" in the list and deletes,
+    await organizer.attemptsTo(OpenTheSettings, SelectTheSavedTournament('Old Cup'));
+    await page.click('#deleteTournamentBtn');
+
+    // then only "Old Cup" is deleted,
+    await expect.poll(() => dialogs.length).toBe(6);
+    await page.evaluate(() => true); // runs only once the click's handler has returned
+    expect(dialogs.slice(4)).toEqual(deleteDialogs('Old Cup'));
+    expect(await organizer.asksFor(SavedTournamentNames)).toEqual(['Running Cup']);
+    await expect(page.locator('#savedTournamentSelect option')).toHaveCount(1);
+    await expect(page.locator('#savedTournamentSelect option')).toContainText('Running Cup');
+    // and "Running Cup" is not reset: it runs on as it was, stored as started.
+    await expectTheRunningTournament(page, 'Running Cup');
+    const stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), STATE_KEY);
+    expect(stored.tournamentStarted).toBe(true);
+    expect(stored.tournamentName).toBe('Running Cup');
+  });
+
+  // @verifies REQ-11
+  test('R-TOURNAMENT-STORE: Deleting the running tournament\'s own save resets the running tournament', async ({ page }) => {
+    const organizer = theOrganizer(page);
+    const dialogs = recordDialogs(page);
+    // Given "Old Cup" is among the saved tournaments,
+    await organizer.attemptsTo(SaveOldCupThenStartANewSetup(dialogs));
+    // and a tournament "Running Cup" is running, saved too,
+    await organizer.attemptsTo(StartAndScoreTheTournament('Running Cup'));
+    await page.click('#saveTournamentBtn');
+    await expect.poll(() => dialogs.length).toBe(4);
+
+    // when the Organizer selects "Running Cup" in the list and deletes,
+    await organizer.attemptsTo(OpenTheSettings, SelectTheSavedTournament('Running Cup'));
+    await page.click('#deleteTournamentBtn');
+
+    // then "Running Cup" is deleted, and "Old Cup" kept,
+    await expect.poll(() => dialogs.length).toBe(6);
+    await page.evaluate(() => true); // runs only once the click's handler has returned
+    expect(dialogs.slice(4)).toEqual(deleteDialogs('Running Cup'));
+    expect(await organizer.asksFor(SavedTournamentNames)).toEqual(['Old Cup']);
+    // and the running tournament is reset to a setup, stored as not started.
+    await expect(page.locator('#startTournamentBtn')).toBeEnabled();
+    await expect(page.locator('#tournamentContainer .round')).toHaveCount(0);
+    await expect(page.locator('#toggleSettingsBtn')).toBeHidden();
+    const stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), STATE_KEY);
+    expect(stored.tournamentStarted).toBe(false);
   });
 
   // @verifies REQ-11
