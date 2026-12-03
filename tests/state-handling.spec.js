@@ -3822,7 +3822,8 @@ test.describe('Schedule select after a restore or a load', () => {
 // The warning is pinned in sight on an opaque banner, in setup and in play.
 test.describe('A visible warning when the auto-save fails', () => {
   // Factual, and pointing at no in-app action: the app's only way to free storage
-  // (Delete Tournament) also resets the running tournament. It names only the
+  // (Delete Tournament) deletes a saved tournament, and resets the running
+  // tournament when it is the one deleted (AB#118). It names only the
   // retry's triggers the Organizer controls; the warning stays until a save has worked.
   const WARNING = 'Scores and other changes are not being saved in this browser right now. ' +
     'Keep this page open: saving is tried again when you change something or return to this page, ' +
@@ -5327,6 +5328,8 @@ test.describe('A visible warning when the auto-save fails', () => {
 
   // Delete's alert when nothing is saved under the name it would delete (AB#104).
   const nothingSavedUnder = (name) => `Nothing is saved under '${name}'`;
+  // Delete's alert when no saved tournament is selected in the list (AB#118).
+  const NOTHING_SELECTED = 'No saved tournament is selected, so nothing was deleted.';
 
   // Every dialog as "<type>: <message>", accepted (a confirmation is answered OK).
   function collectTypedDialogs(page) {
@@ -5384,14 +5387,15 @@ test.describe('A visible warning when the auto-save fails', () => {
   // Start could not check the name against the saved tournaments (storage
   // refused), so the tournament runs under the name of an older saved one. Once
   // storage works again, a write to the saved list, which matches by name,
-  // checks the name first: Save renames the tournament to the unique name, and
-  // Delete finds nothing saved under it. The older save is never replaced nor
-  // deleted.
+  // checks the name first: Save renames the tournament to the unique name.
+  // Delete acts on the saved tournament selected in the list, not on the name
+  // (AB#118), and the list, which could not be read at load, lists none, so
+  // none is selected. The older save is never replaced nor deleted.
   const UNCHECKED_NAME_WRITES = [
     ['Save', refuseEveryStorageCall, 'every storage call was refused', ['Tournament saved!']],
     ['Save', refuseTheStorageObject, 'the storage object itself was refused', ['Tournament saved!']],
     ['Save', disableTheStorage, 'storage was disabled (localStorage was null)', ['Tournament saved!']],
-    ['Delete', refuseEveryStorageCall, 'every storage call was refused', [nothingSavedUnder('Blocked Cup-1')]],
+    ['Delete', refuseEveryStorageCall, 'every storage call was refused', [NOTHING_SELECTED]],
     ['New Tournament, saving first', refuseEveryStorageCall, 'every storage call was refused', [
       'Do you want to save the current tournament before creating a new one?',
       'Tournament saved!',
@@ -5417,9 +5421,9 @@ test.describe('A visible warning when the auto-save fails', () => {
       // then the older save of that name is kept unchanged,
       const savedList = await storedJson(page, SAVED_TOURNAMENTS_KEY);
       if (action === 'Delete') {
-        // as the whole saved list is: Delete wrote nothing (the running
-        // tournament was never saved under the unique name), and the running
-        // tournament is kept, not renamed.
+        // as the whole saved list is: Delete wrote nothing (no saved
+        // tournament was selected), and the running tournament is kept, not
+        // renamed.
         expect(savedList).toEqual(olderList);
         await expect(page.locator('#tournamentName')).toHaveValue('Blocked Cup');
         await expect(page.locator('.round-header .left')).toHaveText('Round 1');
@@ -5513,11 +5517,12 @@ test.describe('A visible warning when the auto-save fails', () => {
   });
 
   // The safeguard is bound to the name that went unchecked at Start: once the
-  // Organizer has typed another name, Save replaces, and Delete deletes, the
-  // saved tournament of that name, as for any tournament.
+  // Organizer has typed another name, Save replaces the saved tournament of that
+  // name, as for any tournament. (Delete no longer acts on the typed name, but
+  // on the saved tournament selected in the list, AB#118: see
+  // tests/tournament_store.spec.js.)
   const RETYPED_NAME_WRITES = [
     ['Save', 'R-TOURNAMENT-STORE, R-NAME-UNIQUE', 'replaces'],
-    ['Delete', 'R-TOURNAMENT-STORE', 'deletes'],
   ];
   for (const [action, tags, outcome] of RETYPED_NAME_WRITES) {
     test(`${tags}: after an unchecked Start and storage working again, ${action} under another saved name the Organizer typed ${outcome} that save`, async ({ page, context }) => {
@@ -5555,25 +5560,17 @@ test.describe('A visible warning when the auto-save fails', () => {
         expect(resaved.map((t) => t.tournamentName)).toEqual(['Blocked Cup', 'Old Cup', 'Blocked Cup-1']);
         expect(resaved[0]).toEqual(asRewritten(olderList[0]));
       } else {
-        await page.click('#deleteTournamentBtn');
-        await expect.poll(() => dialogs.length).toBe(2);
-        // then the save "Old Cup" is deleted, as asked and reported, and "Blocked Cup" kept.
-        expect(dialogs).toEqual([
-          'Are you sure you want to delete "Old Cup"? Your secret sauce will vanish forever!',
-          'Tournament "Old Cup" deleted!',
-        ]);
-        expect(await storedJson(page, SAVED_TOURNAMENTS_KEY)).toEqual([asRewritten(olderList[0])]);
+        throw new Error(`Unknown action: ${action}`);
       }
       expect(errors).toEqual(LOAD_ERRORS_WITH_STORAGE_REFUSED);
     });
   }
 
-  // Delete checks an unchecked name as Save does, so it deletes only under the
-  // unique name it is checked to, never the older save of the same name. Nothing
-  // is saved under that unique name (that is what makes it unique), so Delete
-  // says so, asks nothing and changes nothing: the name is not renamed and stays
-  // unchecked.
-  test('R-TOURNAMENT-STORE, R-NAME-UNIQUE: after an unchecked Start, Delete says nothing is saved under the unique name, and leaves the name, the title and the stored state unchanged', async ({ page, context }) => {
+  // Delete acts on the saved tournament selected in the list, never on the
+  // name (AB#118). After an unchecked Start the list, which could not be read
+  // at load, lists none, so none is selected: Delete says so, asks nothing and
+  // changes nothing: the name is not renamed and stays unchecked.
+  test('R-TOURNAMENT-STORE, R-NAME-UNIQUE: after an unchecked Start, Delete with no saved tournament listed says none is selected, and leaves the name, the title and the stored state unchanged', async ({ page, context }) => {
     const errors = collectErrors(page);
     const dialogs = collectTypedDialogs(page);
     // Given a saved tournament "Blocked Cup",
@@ -5590,8 +5587,9 @@ test.describe('A visible warning when the auto-save fails', () => {
     await expect.poll(() => dialogs.length).toBe(1);
     await page.evaluate(() => true); // runs only once the click's handler has returned
 
-    // then Delete says that nothing is saved under the unique name, asking nothing,
-    expect(dialogs).toEqual([`alert: ${nothingSavedUnder('Blocked Cup-1')}`]);
+    // then Delete says that no saved tournament is selected, asking nothing,
+    await expect(page.locator('#savedTournamentSelect option')).toHaveCount(0);
+    expect(dialogs).toEqual([`alert: ${NOTHING_SELECTED}`]);
     // and nothing changed: nothing was written, the name, the title, the stored
     // state, the saved list and the running tournament are as they were,
     expect(await storageWrites(page)).toBe(0);
@@ -5609,6 +5607,69 @@ test.describe('A visible warning when the auto-save fails', () => {
     const savedList = await storedJson(page, SAVED_TOURNAMENTS_KEY);
     expect(savedList.map((t) => t.tournamentName)).toEqual(['Blocked Cup', 'Blocked Cup-1']);
     expect(savedList[0]).toEqual(asRewritten(olderList[0]));
+    expect(errors).toEqual(LOAD_ERRORS_WITH_STORAGE_REFUSED);
+  });
+
+  // A name still unchecked may be an older save's name, but the running
+  // tournament is not that save (Save would save it under the unique name).
+  // Delete of that older save, selected in the list, deletes it as any other
+  // save, and keeps the running tournament: Delete resets it only when the save
+  // it deletes is the running tournament's own (AB#118). The list is shown here
+  // by a Save whose write of the saved list fails: it lists the saved
+  // tournaments, selecting the one of the same name, and leaves the name unchecked.
+  test('R-TOURNAMENT-STORE, R-NAME-UNIQUE: after an unchecked Start, Delete of the older save of the same name, selected in the list, deletes it and keeps the running tournament', async ({ page, context }) => {
+    const errors = collectErrors(page);
+    const dialogs = collectTypedDialogs(page);
+    // Given a saved tournament "Blocked Cup",
+    await saveATournamentAs(context, 'Blocked Cup');
+    // and a tournament of that name started while storage was refused, which
+    // works again, a score entered,
+    await startUncheckedThenRecover(page, 'Blocked Cup');
+    await leftScore(page, 0).fill('10');
+    await expect(rightScore(page, 0)).toHaveValue('14');
+    // and the saved list listed by a Save whose write of it failed,
+    await page.evaluate((key) => {
+      const setItem = Storage.prototype.setItem;
+      window.refuseSavedListWrites = true;
+      Storage.prototype.setItem = function (k, value) {
+        if (k === key && window.refuseSavedListWrites) throw new DOMException('Storage is full', 'QuotaExceededError');
+        return setItem.call(this, k, value);
+      };
+    }, SAVED_TOURNAMENTS_KEY);
+    await page.click('#saveTournamentBtn');
+    await expect.poll(() => dialogs.length).toBe(1);
+    expect(dialogs).toEqual(['alert: The tournament could not be saved.']);
+    await expect(page.locator('#tournamentName')).toHaveValue('Blocked Cup');
+    await page.evaluate(() => { window.refuseSavedListWrites = false; });
+    await page.click('#toggleSettingsBtn'); // Delete is among the settings
+    await expect(page.locator('#savedTournamentSelect option')).toHaveCount(1);
+    await expect(page.locator('#savedTournamentSelect')).toHaveValue('0');
+
+    // when the Organizer deletes the selected older "Blocked Cup" and confirms,
+    await page.click('#deleteTournamentBtn');
+
+    // then that save is deleted, as asked and reported,
+    await expect.poll(() => dialogs.length).toBe(3);
+    await page.evaluate(() => true); // runs only once the click's handler has returned
+    expect(dialogs.slice(1)).toEqual([
+      'confirm: Are you sure you want to delete "Blocked Cup"? Your secret sauce will vanish forever!',
+      'alert: Tournament "Blocked Cup" deleted!',
+    ]);
+    expect(await storedJson(page, SAVED_TOURNAMENTS_KEY)).toEqual([]);
+    // and the running tournament is kept, not reset, not renamed, stored as started,
+    await expect(page.locator('#tournamentName')).toHaveValue('Blocked Cup');
+    await expect(page.locator('#tournamentTitle')).toHaveText('Blocked Cup');
+    await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+    await expect(leftScore(page, 0)).toHaveValue('10');
+    await expect(rightScore(page, 0)).toHaveValue('14');
+    await expect(page.locator('#startTournamentBtn')).toBeDisabled();
+    expect((await storedJson(page, STATE_KEY)).tournamentStarted).toBe(true);
+    // and a Save, its name checked against the list now, saves it under that name.
+    await page.click('#saveTournamentBtn');
+    await expect.poll(() => dialogs.length).toBe(4);
+    expect(dialogs[3]).toBe('alert: Tournament saved!');
+    await expect(page.locator('#tournamentName')).toHaveValue('Blocked Cup');
+    expect((await storedJson(page, SAVED_TOURNAMENTS_KEY)).map((t) => t.tournamentName)).toEqual(['Blocked Cup']);
     expect(errors).toEqual(LOAD_ERRORS_WITH_STORAGE_REFUSED);
   });
 
@@ -5930,11 +5991,12 @@ test.describe('A visible warning when the auto-save fails', () => {
     expect(await storedJson(page, SAVED_TOURNAMENTS_KEY)).toEqual(olderList);
   });
 
-  // A Delete never renames the tournament. Of a name still unchecked (Start ran
-  // with storage blocked, under the name of an older save), it finds nothing
-  // saved under the unique name before any confirmation, so it asks none: no
-  // storage blocked once a confirmation is answered can then rename, reset or write.
-  test('R-STATE-PERSIST: a Delete of an unchecked name asks no confirmation, and neither renames nor resets the tournament nor writes', async ({ page, context }) => {
+  // A Delete never renames the tournament. With a name still unchecked (Start ran
+  // with storage blocked, under the name of an older save), the saved list,
+  // which could not be read at load, lists no saved tournament, so none is
+  // selected (AB#118): Delete says so before any confirmation, so it asks none:
+  // no storage blocked once a confirmation is answered can then rename, reset or write.
+  test('R-STATE-PERSIST: a Delete after an unchecked Start, no saved tournament listed, asks no confirmation, and neither renames nor resets the tournament nor writes', async ({ page, context }) => {
     const errors = collectErrors(page);
     const dialogs = collectDialogs(page);
     // Given a saved tournament "Older Cup", and a tournament started as "Older Cup"
@@ -5950,11 +6012,11 @@ test.describe('A visible warning when the auto-save fails', () => {
     // when the Organizer clicks Delete,
     await page.click('#deleteTournamentBtn');
 
-    // then Delete says nothing is saved under the unique name, asks no
+    // then Delete says no saved tournament is selected, asks no
     // confirmation, writes nothing, and nothing more follows,
     await expect.poll(() => dialogs.length).toBe(1);
     await page.evaluate(() => true);
-    expect(dialogs).toEqual([nothingSavedUnder('Older Cup-1')]);
+    expect(dialogs).toEqual([NOTHING_SELECTED]);
     expect(await page.evaluate(() => window.confirmationsAsked)).toBeUndefined();
     expect(await storageWrites(page)).toBe(0);
     // the tournament is not renamed, nor reset,
@@ -5971,34 +6033,43 @@ test.describe('A visible warning when the auto-save fails', () => {
   // AB#104: Delete deletes a save that exists. When nothing is saved under the
   // name it would delete, it says so (nothingSavedUnder), and that is all: it
   // asks no confirmation, keeps the running tournament and writes nothing.
-  test('R-TOURNAMENT-STORE: a Delete of a name nothing is saved under says so, asks nothing, and keeps the running tournament and the saved list', async ({ page, context }) => {
+  // Delete acts on the saved tournament selected in the list (AB#118), so the
+  // name it would delete is the selected one, which another tab deleted after
+  // the list was shown; the Tournament Name field's name plays no part.
+  test('R-TOURNAMENT-STORE: a Delete of a selected save nothing is saved under any more says so, asks nothing, and keeps the running tournament and the saved list', async ({ page, context }) => {
     const errors = collectErrors(page);
     const dialogs = collectTypedDialogs(page);
     // Given a saved tournament "Older Cup", running (restored from the stored
-    // state its save left), a score entered,
-    const olderList = await saveATournamentAs(context, 'Older Cup');
+    // state its save left) and selected in the list, a score entered,
+    await saveATournamentAs(context, 'Older Cup');
     await page.goto('/');
     await expect(page.locator('#tournamentTitle')).toHaveText('Older Cup');
     await expect(leftScore(page, 0)).toHaveValue('10');
-    // and renamed by the Organizer to "Fresh Cup", a name nothing is saved under
+    await expect(page.locator('#savedTournamentSelect option')).toHaveCount(1);
+    await expect(page.locator('#savedTournamentSelect')).toHaveValue('0');
+    // renamed by the Organizer to "Fresh Cup", a name nothing is saved under
     // (the rename committed and auto-saved first, AB#105, so that only Delete's
     // own writes are counted),
     await page.fill('#tournamentName', 'Fresh Cup');
     await expect(page.locator('#tournamentTitle')).toHaveText('Fresh Cup');
     await page.press('#tournamentName', 'Enter');
     await expect.poll(async () => (await storedJson(page, STATE_KEY)).tournamentName).toBe('Fresh Cup');
+    // and "Older Cup" deleted by another tab (its write, as the app's own
+    // Delete writes it), the list still showing it,
+    await page.evaluate((key) => localStorage.setItem(key, '[]'), SAVED_TOURNAMENTS_KEY);
+    await expect(page.locator('#savedTournamentSelect option')).toContainText(['Older Cup']);
     await countStorageWrites(page);
 
     // when the Organizer clicks Delete,
     await page.click('#deleteTournamentBtn');
 
-    // then Delete says that nothing is saved under that name, asking nothing,
+    // then Delete says that nothing is saved under the selected name, asking nothing,
     await expect.poll(() => dialogs.length).toBe(1);
     await page.evaluate(() => true); // runs only once the click's handler has returned
-    expect(dialogs).toEqual([`alert: ${nothingSavedUnder('Fresh Cup')}`]);
+    expect(dialogs).toEqual([`alert: ${nothingSavedUnder('Older Cup')}`]);
     // writes nothing,
     expect(await storageWrites(page)).toBe(0);
-    expect(await storedJson(page, SAVED_TOURNAMENTS_KEY)).toEqual(olderList);
+    expect(await storedRaw(page, SAVED_TOURNAMENTS_KEY)).toBe('[]');
     // and keeps the running tournament, as it was.
     await expect(page.locator('#tournamentName')).toHaveValue('Fresh Cup');
     await expect(page.locator('#tournamentTitle')).toHaveText('Fresh Cup');
@@ -6007,6 +6078,45 @@ test.describe('A visible warning when the auto-save fails', () => {
     await expect(rightScore(page, 0)).toHaveValue('14');
     await expect(page.locator('#startTournamentBtn')).toBeDisabled();
     await expect(page.locator('#savedTournamentSelect option')).toHaveCount(1);
+    expect(errors).toEqual([]);
+  });
+
+  // AB#118: Delete acts on the saved tournament selected in the list. With none
+  // selected (none is listed) it does not fall back on the Tournament Name
+  // field's name: it says none is selected, and that is all: it asks no
+  // confirmation, keeps the running tournament and writes nothing.
+  test('R-TOURNAMENT-STORE: a Delete with no saved tournament selected says so, asks nothing, and keeps the running tournament', async ({ page }) => {
+    const errors = collectErrors(page);
+    const dialogs = collectTypedDialogs(page);
+    // Given no saved tournament, and a tournament "Lone Cup" running, a score entered,
+    await page.goto('/');
+    await startTournament(page, 'Lone Cup');
+    await leftScore(page, 0).fill('10');
+    await expect(rightScore(page, 0)).toHaveValue('14');
+    // and the settings open, the list listing none,
+    await page.click('#toggleSettingsBtn');
+    await expect(page.locator('#savedTournamentSelect option')).toHaveCount(0);
+    const storedState = await storedRaw(page, STATE_KEY);
+    await countStorageWrites(page);
+
+    // when the Organizer clicks Delete,
+    await page.click('#deleteTournamentBtn');
+
+    // then Delete says that no saved tournament is selected, asking nothing,
+    await expect.poll(() => dialogs.length).toBe(1);
+    await page.evaluate(() => true); // runs only once the click's handler has returned
+    expect(dialogs).toEqual([`alert: ${NOTHING_SELECTED}`]);
+    // writes nothing,
+    expect(await storageWrites(page)).toBe(0);
+    expect(await storedRaw(page, STATE_KEY)).toBe(storedState);
+    expect(await storedRaw(page, SAVED_TOURNAMENTS_KEY)).toBeNull();
+    // and keeps the running tournament, as it was.
+    await expect(page.locator('#tournamentName')).toHaveValue('Lone Cup');
+    await expect(page.locator('#tournamentTitle')).toHaveText('Lone Cup');
+    await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+    await expect(leftScore(page, 0)).toHaveValue('10');
+    await expect(rightScore(page, 0)).toHaveValue('14');
+    await expect(page.locator('#startTournamentBtn')).toBeDisabled();
     expect(errors).toEqual([]);
   });
 
