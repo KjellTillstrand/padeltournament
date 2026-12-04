@@ -122,6 +122,34 @@ Feature: Padel Turrar Tournament Manager
     When scores are recorded in any match
     Then the two teams' scores shall never be equal
 
+  # R-SCORE-ENTRY: a score completes only once the entry can no longer grow
+  # (AB#110), so a score typed digit by digit never shows its first digit's result.
+  Scenario Outline: An entry that can still grow does not complete the score
+    Given the points total is <total>
+    When the Organizer types <typed> for one team of a match
+    And stays in the score field
+    Then the opposing team's score shall be empty
+    And no result shall be recorded for that match
+    When the Organizer <finishes>
+    Then the opposing team's score shall read <complement>
+
+    Examples:
+      | total | typed | finishes               | complement |
+      | 24    | 1     | types 2, making 12     | 12         |
+      | 24    | 1     | leaves the score field | 23         |
+      | 32    | 2     | types 0, making 20     | 12         |
+
+  Scenario Outline: An entry that cannot grow completes at once
+    Given the points total is <total>
+    When the Organizer types <typed> for one team of a match
+    Then the opposing team's score shall read <complement> without leaving the field
+
+    Examples:
+      | total | typed | complement |
+      | 24    | 3     | 21         |
+      | 24    | 12    | 12         |
+      | 24    | 0     | 24         |
+
   # Scenario 7: Mexicano Rounds
   Scenario: A Mexicano starts with a random draw
     Given the format is "Mexicano" with 10 players
@@ -183,6 +211,14 @@ Feature: Padel Turrar Tournament Manager
     Given three or more players end level on points
     When I review the standings
     Then they all share the same placement
+
+  # R-SCOREBOARD: the standings follow only a recorded result (AB#110).
+  Scenario: A score still being typed does not move the standings
+    Given the points total is 24
+    When the Organizer types 1 for one team of a match and stays in the score field
+    Then the standings do not change
+    When the Organizer types 2, making 12
+    Then the standings rank the players with that match at 12-12
 
   # Scenario 9: State Persistence on Reload
   Scenario: Tournament state persists after page reload

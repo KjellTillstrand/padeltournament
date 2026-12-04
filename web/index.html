@@ -647,7 +647,6 @@
     // (a new setup starts from the default names).
     function resetTournamentMemory() {
       abandonPendingState();
-      cancelStandingsRedraw(); // a redraw pending for the dropped tournament
       tournamentStarted = false;
       currentSchedule = null;
       currentRoundIndex = 0;
@@ -864,9 +863,6 @@
       const selectedIndex = parseInt(dropdown.value, 10);
       if (!isNaN(selectedIndex) && savedTournaments[selectedIndex]) {
         const selectedTournament = savedTournaments[selectedIndex];
-        // Drop the replaced tournament's pending redraw before anything else, so a
-        // throw before displayRound (which would replace it) cannot leave it alive.
-        cancelStandingsRedraw();
         abandonPendingState(); // the loaded tournament replaces the one held
         uncheckedTournamentName = null; // its name is the saved tournament's own
         currentSchedule = selectedTournament.schedule;
@@ -2039,37 +2035,67 @@
       // any score. An entry no digit can extend ("12" or "3" out of 24, an invalid
       // one) is complete, and so is 0: a 0-24 result is common, typing "05" on
       // purpose is not (zero-padding is accepted, see isScoreDigits, so "05"
-      // still works; its standings are just drawn twice).
+      // still works: it replaces the 0-24 just recorded with 5-19).
       function mayStillBecomeAnotherScore(input) {
         if (input.validity.badInput) return false;
         if (input.value === '') return true;
         const score = parseScore(input.value, total);
         return score !== null && score > 0 && score * 10 <= total;
       }
-      function validate(source) {
+      function validate() {
         showScoreError();
         // An invalid entry stays visible (with its error) but is not recorded.
         match.result = recordedResult(leftInput.value, rightInput.value, total);
-        // Only the standings wait while the entry may still change (see
-        // STANDINGS_REDRAW_DELAY_MS); a complete one is drawn at once.
-        if (mayStillBecomeAnotherScore(source)) scheduleStandingsRedraw();
-        else updateAllScoreboards();
+        updateAllScoreboards();
         updateNextRoundControl();
         saveTournamentState();
+      }
+      // The entry held (AB#110): the input whose entry may still become another
+      // score, or null. Its first digit is not a result: "1" typed on the way to
+      // "12" would otherwise complete, record and save 1-23 for an instant. So
+      // while it is held the other side stays empty and nothing else changes: the
+      // result recorded before (none, or the one being edited) stays recorded,
+      // saved, ranked and counted by the next-round control. The entry completes
+      // once it cannot grow (onEdit), or when it ends (endEntry). A held entry
+      // that never ends, such as one whose input is replaced on screen or a page
+      // left meanwhile, is dropped: nothing of it was recorded.
+      let heldInput = null;
+      function complete(source, target) {
+        heldInput = null;
+        updateOpposite(source, target);
+        validate();
       }
       // Re-checked on every edit, not only at render: a locked round's scores
       // have seeded a later round and must never change.
       function onEdit(source, target) {
         if (isRoundLocked(roundIndex)) return;
-        updateOpposite(source, target);
-        validate(source);
+        if (!mayStillBecomeAnotherScore(source)) {
+          complete(source, target);
+          return;
+        }
+        heldInput = source;
+        target.value = '';
+        errorSpan.textContent = ''; // an entry still being typed is not an error
+      }
+      // The Organizer is done with the input: a held entry is completed as it
+      // stands. Not once the input has left the page (a blur some browsers fire
+      // on removal): its match may belong to a tournament replaced meanwhile.
+      function endEntry(source, target) {
+        if (heldInput !== source || !source.isConnected || isRoundLocked(roundIndex)) return;
+        complete(source, target);
       }
       leftInput.addEventListener('input', function () { onEdit(leftInput, rightInput); });
       rightInput.addEventListener('input', function () { onEdit(rightInput, leftInput); });
-      // Leaving a score input ends the entry: its standings are drawn at once.
-      [leftInput, rightInput].forEach(input => {
-        input.addEventListener('change', flushStandingsRedraw);
-        input.addEventListener('blur', flushStandingsRedraw);
+      // The entry ends when the Organizer leaves the input, presses Enter in it,
+      // or acts in the round header without leaving it (SCORE_ENTRY_END, see
+      // endScoreEntryInProgress).
+      [[leftInput, rightInput], [rightInput, leftInput]].forEach(([source, target]) => {
+        const end = function () { endEntry(source, target); };
+        source.addEventListener('blur', end);
+        source.addEventListener(SCORE_ENTRY_END, end);
+        source.addEventListener('keydown', function (event) {
+          if (event.key === 'Enter') end();
+        });
       });
       return overlayContainer;
     }
@@ -2147,7 +2173,6 @@
       const container = document.getElementById("tournamentContainer");
       container.innerHTML = "";
       if (!currentSchedule || !currentSchedule.rounds || roundIndex < 0 || roundIndex >= currentSchedule.rounds.length) {
-        cancelStandingsRedraw(); // no scoreboard is shown to redraw
         container.textContent = "Round data not available.";
         return;
       }
@@ -2217,6 +2242,10 @@
       newBtn.textContent = "New Tournament";
       newBtn.addEventListener("click", newTournament);
       headerRight.appendChild(newBtn);
+
+      // A score entry held in this round ends before any header button acts
+      // (capture: ahead of the button's own handler).
+      roundHeader.addEventListener("click", endScoreEntryInProgress, true);
 
       // Assemble the round header.
       roundHeader.appendChild(headerLeft);
@@ -2386,11 +2415,8 @@
     // is asked to confirm the scores generating would lock (AB#95).
     function requestNextRound() {
       if (!isMexicanoPlay()) return;
-      // Draw a pending standings redraw first: a tap that does not move focus off
-      // the score input (no blur, as on some touch browsers) would otherwise leave
-      // the standings stale on the refused path, which redraws nothing, and
-      // behind the confirmation.
-      flushStandingsRedraw();
+      // (A score entry held when it was activated has already ended: see the
+      // round header's click listener, endScoreEntryInProgress.)
       if (nextRoundRefused()) {
         // Refused: say why again, though nothing changed.
         updateNextRoundControl(true);
@@ -2424,14 +2450,14 @@
     let generateConfirmationShownAt = 0;
     const SCORES_CHANGED_TEXT = "The scores changed since you asked. Check them and confirm again.";
 
-    // Ask before generating (AB#95). Score entry completes the other side from
-    // the first digit, so the "1" typed on the way to "12" makes the match a
-    // complete 1-23 result: generating at that moment would lock it and pair the
-    // next round from it. So the confirmation lists every match of the latest
-    // round with the scores generating would lock, read now (after the standings
-    // flush, see requestNextRound), and nothing is generated until the Organizer
-    // confirms. It is modal: the page behind it is inert, so the scores cannot
-    // change while it is open. Focus goes to its heading, not to a button: the
+    // Ask before generating (AB#95). A score entry ends when the Organizer
+    // activates Generate (see endScoreEntryInProgress), so a "1" meant to become
+    // "12" but not yet followed by its "2" is recorded as a complete 1-23 result:
+    // generating at that moment would lock it and pair the next round from it.
+    // So the confirmation lists every match of the latest round with the scores
+    // generating would lock, read now (after that entry has ended), and nothing
+    // is generated until the Organizer confirms. It is modal: the page behind it
+    // is inert, so the scores cannot change while it is open. Focus goes to its heading, not to a button: the
     // scores are to be read first, and a held or repeated Enter from the
     // Generate button can then neither confirm nor go back.
     function openGenerateConfirmation() {
@@ -2724,10 +2750,9 @@
     // still go on to save (no control takes effect before the initial restore,
     // which loads a schedule: see initialRestoreBegun). It does not clamp to
     // another round: displayRound shows "Round data not available." for such an
-    // index, with no scoreboard on screen. It draws the results as they are now,
-    // so it replaces a pending redraw (see scheduleStandingsRedraw).
+    // index, with no scoreboard on screen. It draws the results as recorded now:
+    // a score entry still held (see createResultOverlay) is not among them.
     function updateAllScoreboards() {
-      cancelStandingsRedraw();
       const scoreArray = computeStandings(currentRoundIndex);
       const round = scheduledRound(currentRoundIndex);
       if (!round) return;
@@ -2764,50 +2789,28 @@
       }
     }
 
-    // While a score is being typed, the standings are redrawn only once typing
-    // pauses for STANDINGS_REDRAW_DELAY_MS (AB#93). Score entry completes the other
-    // side from a single digit, so the "1" typed on the way to "12" is a whole
-    // result (1-23) for an instant: drawn at once, it would briefly reorder the
-    // standings for every score from 10 up. Only the drawing waits. The result is
-    // recorded, checked and saved at once (see createResultOverlay's validate),
-    // and nothing reads the drawn standings: Mexicano pairs by computeStandings,
-    // which reads the recorded results. A pending redraw is drawn at once when the
-    // entry ends (the score input's change or blur, or an entry no further digit
-    // can turn into another score) and when "Generate next round" is activated
-    // (requestNextRound), replaced by any other redraw (displayRound on round
-    // navigation, a generated round or a loaded tournament: see
-    // updateAllScoreboards), and dropped with the tournament or scoreboard it was
-    // for (see resetTournamentMemory, loadTournament, loadScheduleFromModule and
-    // displayRound).
-    // 300 ms, the top of the range decided for it (150-300 ms), to leave the most
-    // room for a slow second digit (typing on a phone keyboard may well be
-    // slower than on a desktop one); the wait is felt only after a lone first
-    // digit (see mayStillBecomeAnotherScore).
-    // DEFERRED: AB#110 (root cause out of scope here: score entry completes the other side from the first digit)
+    // The event that ends the score entry held in a score input (see
+    // createResultOverlay): sent to the input by endScoreEntryInProgress.
+    const SCORE_ENTRY_END = "scoreentryend";
+
+    // End the score entry held in the focused score input, if any, as leaving it
+    // would. A tap on a button does not move focus off the input on some touch
+    // browsers (no blur), so the round header's buttons end it first: the result
+    // they save, generate from or show is then the one typed.
+    function endScoreEntryInProgress() {
+      const active = document.activeElement;
+      if (active && active.closest && active.closest(".result-overlay-container")) {
+        active.dispatchEvent(new Event(SCORE_ENTRY_END));
+      }
+    }
+
+    // Not used by the app: it no longer delays the standings. Since AB#110 an
+    // entry that may still grow is held, not recorded (see createResultOverlay),
+    // so no partial result reaches the standings to be kept off them, and
+    // AB#93's 300 ms redraw delay is gone. Kept only because the spec pass for
+    // AB#110 (tests/spec_ab110.spec.js) reads it as the standings' redraw delay
+    // to wait past: drop the constant together with that read.
     const STANDINGS_REDRAW_DELAY_MS = 300;
-    let standingsRedrawTimer = null; // the pending standings redraw, if any
-
-    // Redraw the standings once typing has paused for STANDINGS_REDRAW_DELAY_MS;
-    // each call restarts the wait.
-    function scheduleStandingsRedraw() {
-      cancelStandingsRedraw();
-      standingsRedrawTimer = setTimeout(function () {
-        standingsRedrawTimer = null;
-        updateAllScoreboards();
-      }, STANDINGS_REDRAW_DELAY_MS);
-    }
-
-    // Draw a pending standings redraw now; nothing when none is pending.
-    function flushStandingsRedraw() {
-      if (standingsRedrawTimer !== null) updateAllScoreboards();
-    }
-
-    // Drop a pending standings redraw without drawing it.
-    function cancelStandingsRedraw() {
-      if (standingsRedrawTimer === null) return;
-      clearTimeout(standingsRedrawTimer);
-      standingsRedrawTimer = null;
-    }
 
     // Orders tied players and assigns each standings entry its placement, in place.
     // Expects entries sorted by total points (descending). Placements follow standard
@@ -2901,13 +2904,11 @@
         // No schedule to load, but the round shown still leaves the screen, as it
         // does below: its controls must not act on a tournament dropped meanwhile
         // (New or Delete) (AB#112).
-        cancelStandingsRedraw();
         document.getElementById("tournamentContainer").textContent = "";
         clearNextRoundAnnouncement();
         return;
       }
       abandonPendingState(); // the new schedule replaces the tournament held
-      cancelStandingsRedraw(); // its round leaves the screen (below)
       currentSchedule = schedule;
       storeDefaultPlayerNames(currentSchedule.players);
       setByes(currentSchedule);

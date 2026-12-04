@@ -561,18 +561,20 @@ test.describe('R-TIEBREAK-H2H: Head-to-head tiebreak, then shared placement', ()
   });
 });
 
-// --- The standings while a score is typed (AB#93) ---
-// Score entry completes the other side from a single digit, so the "1" typed on
-// the way to "12" is a whole result (1-23) for an instant. The app redraws the
-// standings only once typing pauses (STANDINGS_REDRAW_DELAY_MS) or the entry
-// ends. These tests pause the page's clock (Playwright's fake timers), so the
-// redraw timer fires only when a test runs the clock: no keystroke can be slow
-// enough to let it fire in between, whatever the machine's speed.
-// Any test that fills a partial score (one more digit could still make it a
-// valid score: 1 out of 16, 1-2 out of 21-24, 1-3 out of 32, or an emptied
-// input) and then reads the standings must leave the input (blur) or poll: the
-// redraw is still pending.
+// --- The standings while a score is typed (AB#93, AB#110) ---
+// An entry that could still grow into another score (1 out of 16, 1-2 out of
+// 21-24, 1-3 out of 32, or an emptied input) is held (AB#110): the other side
+// stays empty and nothing is recorded, saved or drawn until a further digit
+// makes it one that cannot grow, or the Organizer leaves the input. So the "1"
+// typed on the way to "12" never shows as a 1-23 result. These tests pause the
+// page's clock (Playwright's fake timers) and let a long pause pass on it, so a
+// held entry that completed by itself after some delay would show, whatever
+// the machine's speed.
+// Any test that fills such a score and then reads its result or the standings
+// must leave the input (blur) first.
 const CLOCK_START = new Date('2026-01-01T10:00:00Z');
+// Far longer than any pause between two keystrokes.
+const A_LONG_PAUSE_MS = 60 * 1000;
 
 const InstallThePageClock = async (actor) => {
   await actor.page.clock.install({ time: CLOCK_START });
@@ -601,7 +603,6 @@ const WatchTheDrawnStandings = async (actor) => {
   });
 };
 const TheDrawnStandings = async (actor) => actor.page.evaluate(() => window.drawnStandings);
-const TheRedrawDelay = async (actor) => actor.page.evaluate(() => STANDINGS_REDRAW_DELAY_MS);
 const TheStoredResultOfTheFirstMatch = (roundIndex) => async (actor) => {
   const state = JSON.parse(await actor.page.evaluate((key) => localStorage.getItem(key), STATE_KEY));
   return state.schedule.rounds[roundIndex].matches[0].result;
@@ -610,18 +611,19 @@ const TheStoredResultOfTheFirstMatch = (roundIndex) => async (actor) => {
 // Mexicano "Generate next round": it asks to confirm the scores it locks (AB#95),
 // and the Organizer confirms. A click on Confirm is taken only once the scores
 // have been on screen for the app's guard time; the page clock is paused here,
-// so that time is let pass on it.
+// so that time is let pass on it. Activated straight from a score entry still
+// held (AB#110), the control is not offered until that activation ends the
+// entry; a real pointer is not stopped by aria-disabled, so the click is forced.
 const GenerateTheNextRound = async (actor) => {
   const confirmation = actor.page.locator('#generateConfirmation');
-  await actor.page.locator('#generateNextRoundBtn').click();
+  await actor.page.locator('#generateNextRoundBtn').click({ force: true });
   await expect(confirmation).toBeVisible();
   await actor.attemptsTo(LetTimePass(await actor.page.evaluate(() => CONFIRM_ACTIVATION_GUARD_MS + 1)));
   await confirmation.getByRole('button', { name: 'Confirm and generate', exact: true }).click();
   await expect(confirmation).toBeHidden();
 };
 
-// Type into the first match's left score, key by key, a little faster than the
-// redraw delay (the paused clock makes the gap irrelevant to the app's timer).
+// Type into the first match's left score, key by key, staying in the input.
 const TypeTheFirstLeftScore = (keys) => async (actor) => {
   await actor.page.locator('.result-overlay-left input').first().focus();
   await actor.page.keyboard.type(keys, { delay: 50 });
@@ -677,42 +679,43 @@ test.describe('The standings while a score is typed', () => {
       { player: 'Ed', points: 9, placement: 8, color: GREY },
     ]);
     // and the standings went straight there: the 1-23 order of the first digit
-    // was never drawn, not even once the redraw delay has passed.
-    await organizer.attemptsTo(LetTimePass(2 * await organizer.asksFor(TheRedrawDelay)));
+    // was never drawn, not even after a long pause.
+    await organizer.attemptsTo(LetTimePass(A_LONG_PAUSE_MS));
     expect(await organizer.asksFor(TheDrawnStandings)).toEqual([BEFORE_ROUND_3, WITH_12_12]);
   });
 
-  test('a first digit is saved at once, and its standings are drawn once the redraw delay has passed', async ({ page }) => {
+  test('a first digit that could still grow is neither completed, stored nor drawn however long the Organizer pauses, and leaving the input records it', async ({ page }) => {
     const organizer = theOrganizer(page);
-    const delay = await organizer.asksFor(TheRedrawDelay);
-    expect(delay).toBeGreaterThanOrEqual(150);
-    expect(delay).toBeLessThanOrEqual(300);
+    const noResult = (result) => result === null || result === undefined || (result.left === '' && result.right === '');
 
-    // When the Organizer types "1" into a round-3 score and pauses.
+    // When the Organizer types "1" into a round-3 score and pauses, for long.
     await organizer.attemptsTo(TypeTheFirstLeftScore('1'));
+    await organizer.attemptsTo(LetTimePass(A_LONG_PAUSE_MS));
 
-    // Then the other side is completed and the 1-23 result is stored at once,
+    // Then the other side stays empty, no result is stored for the match,
+    await expect(page.locator('.result-overlay-right input').first()).toHaveValue('');
+    expect(noResult(await organizer.asksFor(TheStoredResultOfTheFirstMatch(2)))).toBe(true);
+    // and the standings are as before.
+    expect(asRows(await organizer.asksFor(Standings))).toEqual(BEFORE_ROUND_3);
+
+    // When the Organizer leaves the input, the "1" is the score: 1-23 is
+    // completed, stored and drawn at once.
+    await page.locator('.result-overlay-left input').first().blur();
     await expect(page.locator('.result-overlay-right input').first()).toHaveValue('23');
     expect(await organizer.asksFor(TheStoredResultOfTheFirstMatch(2))).toEqual({ left: '1', right: '23' });
-    // while the standings wait, until the redraw delay has passed,
-    expect(asRows(await organizer.asksFor(Standings))).toEqual(BEFORE_ROUND_3);
-    await organizer.attemptsTo(LetTimePass(delay - 1));
-    expect(asRows(await organizer.asksFor(Standings))).toEqual(BEFORE_ROUND_3);
-    // and then show it.
-    await organizer.attemptsTo(LetTimePass(1));
     expect(asRows(await organizer.asksFor(Standings))).toEqual(WITH_1_23);
   });
 
   // @verifies REQ-12
-  test('R-SCOREBOARD: the standings redrawn while a score is typed leave focus in the score input', async ({ page }) => {
+  test('R-SCOREBOARD: a first digit held while the Organizer pauses leaves focus in the score input', async ({ page }) => {
     const organizer = theOrganizer(page);
     const score = page.locator('.result-overlay-left input').first();
 
-    // When the Organizer types "1" into a round-3 score and pauses past the
-    // standings' redraw (and anything it may have scheduled),
+    // When the Organizer types "1" into a round-3 score and pauses, for long
+    // (past anything the app may have scheduled), the standings unchanged,
     await organizer.attemptsTo(TypeTheFirstLeftScore('1'));
-    await organizer.attemptsTo(LetTimePass(2 * await organizer.asksFor(TheRedrawDelay)));
-    expect(asRows(await organizer.asksFor(Standings))).toEqual(WITH_1_23);
+    await organizer.attemptsTo(LetTimePass(A_LONG_PAUSE_MS));
+    expect(asRows(await organizer.asksFor(Standings))).toEqual(BEFORE_ROUND_3);
 
     // Then focus is still in the score input,
     await expect(score).toBeFocused();
@@ -760,21 +763,22 @@ test.describe('The standings while a score is typed', () => {
     await expect(page.locator('.round-header .left')).toHaveText('Round 3');
 
     // Then round 3's standings rank the players by total points with the game
-    // at 1-23, at once, and stay so once the redraw delay has passed.
+    // at 1-23, at once, and stay so after a long pause.
     expect(await organizer.asksFor(Standings)).toEqual(RANKED_WITH_1_23);
-    await organizer.attemptsTo(LetTimePass(2 * await organizer.asksFor(TheRedrawDelay)));
+    await organizer.attemptsTo(LetTimePass(A_LONG_PAUSE_MS));
     expect(await organizer.asksFor(Standings)).toEqual(RANKED_WITH_1_23);
   });
 });
 
-// Which typed entries make the standings wait, by points total: one that one more
-// digit could still turn into another valid score waits (an emptied input too);
-// any other is drawn at once, 0 included. One unscored round, so the game typed
-// into (Ada & Bo vs Cy & Di) decides the standings alone.
+// Which typed entries are held, by points total (AB#110): one that one more digit
+// could still turn into another valid score is held until the Organizer leaves
+// the input (an emptied input too); any other completes and is drawn at once,
+// 0 included. One unscored round, so the game typed into (Ada & Bo vs Cy & Di)
+// decides the standings alone.
 const ONE_ROUND_UNSCORED = [[[['Ada', 'Bo'], ['Cy', 'Di']], [['Ed', 'Flo'], ['Gus', 'Hal']]]];
 const ALL_LEVEL = PLAYERS.map((player) => `${player} 0`);
-const REDRAW_CASES = [
-  // [points total, keys typed into the left score, left score, whether the standings wait]
+const HOLD_CASES = [
+  // [points total, keys typed into the left score, left score, whether the entry is held]
   [16, '2', 2, false],
   [21, '2', 2, true],
   [21, '3', 3, false],
@@ -782,10 +786,11 @@ const REDRAW_CASES = [
   [32, '3', 3, true],
 ];
 
-test.describe('Which typed scores make the standings wait', () => {
-  for (const [total, keys, left, waits] of REDRAW_CASES) {
-    test(`out of ${total}, "${keys}" ${waits ? 'waits for the redraw delay' : 'is drawn at once'}`, async ({ page }) => {
+test.describe('Which typed scores are held until the input is left', () => {
+  for (const [total, keys, left, held] of HOLD_CASES) {
+    test(`out of ${total}, "${keys}" ${held ? 'is held until the Organizer leaves the input' : 'completes and is drawn at once'}`, async ({ page }) => {
       const organizer = theOrganizer(page);
+      const complement = page.locator('.result-overlay-right input').first();
       await organizer.attemptsTo(InstallThePageClock);
       await organizer.attemptsTo(ResumeACompletedTournament(ONE_ROUND_UNSCORED, PLAYERS, { totalPoints: total }));
       await organizer.attemptsTo(PauseThePageClock);
@@ -794,39 +799,47 @@ test.describe('Which typed scores make the standings wait', () => {
 
       // When the Organizer types the score, no time passing on the page.
       await organizer.attemptsTo(TypeTheFirstLeftScore(keys));
-      await expect(page.locator('.result-overlay-right input').first()).toHaveValue(String(total - left));
 
-      // Then the standings with that result are drawn at once, or only once the
-      // redraw delay has passed.
+      // Then the result is completed and its standings drawn at once, or, held,
+      // only once the Organizer leaves the input, however long the pause before.
       const withResult = expect.arrayContaining([`Ada ${left}`, `Bo ${left}`, `Cy ${total - left}`, `Di ${total - left}`]);
-      if (waits) {
+      if (held) {
+        await expect(complement).toHaveValue('');
+        await organizer.attemptsTo(LetTimePass(A_LONG_PAUSE_MS));
+        await expect(complement).toHaveValue('');
         expect(await organizer.asksFor(TheDrawnStandings)).toEqual([ALL_LEVEL]);
-        await organizer.attemptsTo(LetTimePass(await organizer.asksFor(TheRedrawDelay)));
+        await page.locator('.result-overlay-left input').first().blur();
       }
+      await expect(complement).toHaveValue(String(total - left));
       expect(await organizer.asksFor(TheDrawnStandings)).toEqual([ALL_LEVEL, withResult]);
     });
   }
 
-  test('clearing a score waits for the redraw delay', async ({ page }) => {
+  test('clearing a score is held until the Organizer leaves the input', async ({ page }) => {
     const organizer = theOrganizer(page);
     await organizer.attemptsTo(InstallThePageClock);
     await organizer.attemptsTo(ResumeACompletedTournament(ONE_ROUND_UNSCORED, PLAYERS, { totalPoints: 24 }));
     await organizer.attemptsTo(PauseThePageClock);
     await organizer.attemptsTo(WatchTheDrawnStandings);
 
-    // Given a 5-19 result typed (complete, so drawn at once),
+    // Given a 5-19 result typed (complete, so recorded and drawn at once),
     await organizer.attemptsTo(TypeTheFirstLeftScore('5'));
     const withResult = expect.arrayContaining(['Ada 5', 'Cy 19']);
     expect(await organizer.asksFor(TheDrawnStandings)).toEqual([ALL_LEVEL, withResult]);
+    expect(await organizer.asksFor(TheStoredResultOfTheFirstMatch(0))).toEqual({ left: '5', right: '19' });
 
-    // When the Organizer clears it, no time passing on the page,
+    // When the Organizer clears it, staying in the input, and pauses for long,
     await page.keyboard.press('Backspace');
     await expect(page.locator('.result-overlay-right input').first()).toHaveValue('');
+    await organizer.attemptsTo(LetTimePass(A_LONG_PAUSE_MS));
 
-    // Then the standings keep the result until the redraw delay has passed.
+    // Then the 5-19 result stays recorded, stored and drawn,
     expect(await organizer.asksFor(TheDrawnStandings)).toEqual([ALL_LEVEL, withResult]);
-    await organizer.attemptsTo(LetTimePass(await organizer.asksFor(TheRedrawDelay)));
+    expect(await organizer.asksFor(TheStoredResultOfTheFirstMatch(0))).toEqual({ left: '5', right: '19' });
+    // until the Organizer leaves the input: then it is gone.
+    await page.locator('.result-overlay-left input').first().blur();
     expect(await organizer.asksFor(TheDrawnStandings)).toEqual([ALL_LEVEL, withResult, ALL_LEVEL]);
+    expect(await organizer.asksFor(TheStoredResultOfTheFirstMatch(0))).toEqual({ left: '', right: '' });
   });
 });
 
@@ -856,14 +869,15 @@ test.describe('Mexicano pairing right after a score is typed', () => {
     await page.locator('.result-overlay-left input').nth(0).fill('20');
     await expect(page.locator('.result-overlay-right input').nth(0)).toHaveValue('4');
 
-    // When the Organizer types "1" into the second game's score, completing the
-    // round at 1-23, and at once generates the next round, confirming the scores
-    // it locks. (This guards the requirement end to end, whatever the means: the
-    // pairing reads the recorded results, and activating Generate draws any
-    // pending standings redraw before the confirmation opens: requestNextRound.)
+    // When the Organizer types "1" into the second game's score (held, as it
+    // could still grow: AB#110) and at once generates the next round, which ends
+    // that entry, completing the round at 1-23, confirming the scores it locks.
+    // (This guards the requirement end to end, whatever the means: the pairing
+    // reads the recorded results, and activating Generate ends a held score entry
+    // before the confirmation opens: endScoreEntryInProgress.)
     await page.locator('.result-overlay-left input').nth(1).focus();
     await page.keyboard.type('1');
-    await expect(page.locator('.result-overlay-right input').nth(1)).toHaveValue('23');
+    await expect(page.locator('.result-overlay-right input').nth(1)).toHaveValue('');
     await organizer.attemptsTo(GenerateTheNextRound);
     await expect(page.locator('.round-header .left')).toHaveText('Round 2');
 
@@ -903,11 +917,13 @@ test.describe('Mexicano pairing right after a score is typed', () => {
     const second = page.locator('.matches-container .match').nth(1);
     const [left, right] = await second.evaluate((m) => [m.dataset.teamLeft.split(','), m.dataset.teamRight.split(',')]);
 
-    // and "1" typed into the second game's score (1-23), its redraw pending.
+    // and "1" typed into the second game's score, held (it could still grow:
+    // AB#110), the standings level.
     await second.locator('.result-overlay-left input').focus();
     await page.keyboard.type('1');
-    await expect(second.locator('.result-overlay-right input')).toHaveValue('23');
+    await expect(second.locator('.result-overlay-right input')).toHaveValue('');
     await expect(second.locator('.result-overlay-left input')).toBeFocused();
+    expect((await organizer.asksFor(Standings)).every(({ points: p }) => p === 0)).toBe(true);
 
     // When "Generate next round" is activated without focus leaving the input
     // (as a tap on some touch browsers does), no time passing on the page.
@@ -917,7 +933,9 @@ test.describe('Mexicano pairing right after a score is typed', () => {
     // Then it is refused, saying which court still waits for a score,
     await expect(page.locator('.round-header .left')).toHaveText('Round 1');
     await expect(page.locator('#nextRoundStatus')).toHaveText(/^Waiting for a valid score on: /);
-    // and the standings show the 1-23 result at once.
+    // and the activation ended the entry: the 1-23 result is completed, and the
+    // standings show it at once.
+    await expect(second.locator('.result-overlay-right input')).toHaveValue('23');
     const points = Object.fromEntries((await organizer.asksFor(Standings)).map(({ player, points: p }) => [player, p]));
     for (const player of right) expect(points[player], player).toBe(23);
     for (const player of left) expect(points[player], player).toBe(1);

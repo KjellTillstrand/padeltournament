@@ -1,5 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { DISCARD_AND_START_NEW, startANewTournament } = require('./new-tournament');
+const { SAVED_TOURNAMENTS_KEY } = require('./storage-keys');
 
 test.describe('Score Auto-Calculation', () => {
   test('R-SCORE-ENTRY, R-POINTS-TOTAL: should auto-calculate opponent score based on global total', async ({ page }) => {
@@ -68,6 +69,8 @@ test.describe('Point pools', () => {
   // Scenario: An odd pool cannot draw. The two scores always sum to the total, so a
   // draw would need 2 * score = 21, which no whole number satisfies. Exercised
   // through the UI for every score a team can reach in a game to 21, on both sides.
+  // Each score is entered and the input left: 1 and 2 could still grow (to 1x or
+  // 2x), so they complete only then (AB#110).
   test('R-POINT-POOLS: with a points total of 21 the two teams never score equally', async ({ page }) => {
     await startWithPointsTotal(page, 21);
     const matches = page.locator('.result-overlay-container');
@@ -75,8 +78,10 @@ test.describe('Point pools', () => {
     const last = matches.last();
     for (let entered = 0; entered <= 21; entered++) {
       await first.locator('.result-overlay-left input').fill(String(entered));
+      await first.locator('.result-overlay-left input').blur();
       await expect(first.locator('.result-overlay-right input')).toHaveValue(String(21 - entered));
       await last.locator('.result-overlay-right input').fill(String(entered));
+      await last.locator('.result-overlay-right input').blur();
       await expect(last.locator('.result-overlay-left input')).toHaveValue(String(21 - entered));
 
       for (const match of [first, last]) {
@@ -244,4 +249,40 @@ test.describe('One score rule for entry, validation and completion', () => {
       expect(points.every((p) => p === 0)).toBe(true);
     });
   }
+});
+
+// AB#110: an entry that could still grow is held until it ends. Besides a
+// further digit and leaving the input, it ends on Enter, and on a round-header
+// button activated without leaving the input (a tap on some touch browsers
+// moves no focus): that button then acts on the score typed.
+test.describe('Ending a held score entry', () => {
+  test('pressing Enter in the score input completes a held entry', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    const left = page.locator('.result-overlay-left input').first();
+    const right = page.locator('.result-overlay-right input').first();
+    await left.click();
+    await left.pressSequentially('1');
+    await expect(right).toHaveValue('');
+
+    await left.press('Enter');
+    await expect(left).toBeFocused();
+    await expect(right).toHaveValue('23');
+  });
+
+  test('Save Tournament activated without leaving the score input saves the score typed', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    page.on('dialog', (dialog) => dialog.accept());
+    const left = page.locator('.result-overlay-left input').first();
+    const right = page.locator('.result-overlay-right input').first();
+    await left.click();
+    await left.pressSequentially('2');
+    await expect(right).toHaveValue('');
+
+    await page.locator('#saveTournamentBtn').evaluate((button) => button.click());
+    await expect(left).toBeFocused();
+    await expect(right).toHaveValue('22');
+    const saved = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), SAVED_TOURNAMENTS_KEY);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].schedule.rounds[0].matches[0].result).toEqual({ left: '2', right: '22' });
+  });
 });

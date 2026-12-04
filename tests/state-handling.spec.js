@@ -1309,9 +1309,11 @@ test.describe('Malformed or hostile persisted state', () => {
     await expect(page.locator('#globalTotalPoints')).toHaveValue('32');
     await expectScoresOnScreen(page, [['20', '12'], ['18', '14']]);
     expect(await scoreboardPointsSorted(page)).toEqual([20, 20, 18, 18, 14, 14, 12, 12, 0, 0, 0, 0]);
-    // and a new score completes to 32, which is now stored with the tournament.
+    // and a new score completes to 32, which is now stored with the tournament
+    // (3 could still grow to 30-32, so it completes once its input is left: AB#110).
     const third = page.locator('.result-overlay-container').nth(2);
     await third.locator('.result-overlay-left input').fill('3');
+    await third.locator('.result-overlay-left input').blur();
     await expect(third.locator('.result-overlay-right input')).toHaveValue('29');
     await expect(third.locator('.error-message')).toHaveText('');
     const stored = await storedJson(page, STATE_KEY);
