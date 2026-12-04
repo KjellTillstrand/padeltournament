@@ -19,15 +19,6 @@ test.describe('AB#109 spec pass', () => {
 
   // @verifies REQ-11
   test('R-TOURNAMENT-STORE: Starting anew offers to keep the current tournament', async ({ page }) => {
-    /** @type {{type: string, message: string}[]} */
-    const offers = [];
-    // Today the offer is a native confirm; the Organizer chooses to keep (accept).
-    // (No page calls inside the handler: the page is blocked while a dialog is open.)
-    page.on('dialog', async (dialog) => {
-      if (dialog.type() === 'confirm') offers.push({ type: dialog.type(), message: dialog.message() });
-      await dialog.accept();
-    });
-
     await page.fill('#tournamentName', 'Summer Open');
     await page.click('#startTournamentBtn');
     await expect(page.locator('.round-header .left')).toHaveText('Round 1');
@@ -35,9 +26,14 @@ test.describe('AB#109 spec pass', () => {
 
     await page.click('#newTournamentBtn');
 
-    // The Organizer was offered to save the current tournament.
-    await expect.poll(() => offers.length).toBeGreaterThan(0);
-    expect(offers[0].message).toMatch(/save/i);
+    // The Organizer was offered to save the current tournament: an in-page
+    // dialog (AB#109 replaced the native confirm), answered with its Save option.
+    const offer = page.getByRole('dialog', { name: /new tournament/i });
+    await expect(offer).toBeVisible();
+    const save = offer.getByRole('button', { name: /save/i });
+    await expect(save).toBeVisible();
+    await save.click();
+    await expect(offer).toBeHidden();
 
     // Choosing to keep it preserved the tournament in the saved list...
     await expect.poll(() => savedNames(page)).toContain('Summer Open');

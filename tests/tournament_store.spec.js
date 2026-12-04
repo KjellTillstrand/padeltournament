@@ -449,6 +449,26 @@ test.describe('R-TOURNAMENT-STORE: New Tournament asks what becomes of the tourn
   });
 
   // @verifies REQ-11
+  test('R-TOURNAMENT-STORE: A second Enter on New Tournament keeps playing: nothing is cleared', async ({ page }) => {
+    const organizer = theOrganizer(page);
+    const dialogs = recordNativeDialogs(page);
+    // Given "Autumn Cup" in progress, a score recorded, never saved,
+    await organizer.attemptsTo(StartAndScoreAutumnCup);
+    const stateBefore = await storedState(page);
+
+    // when the Organizer activates New Tournament from the keyboard and presses Enter again,
+    await page.locator('#newTournamentBtn').focus();
+    await page.keyboard.press('Enter');
+    await expect(theNewTournamentOffer(page)).toBeVisible();
+    await page.keyboard.press('Enter');
+
+    // then the second Enter chose Keep playing: the offer closes and nothing changes,
+    await expect(theNewTournamentOffer(page)).toBeHidden();
+    await expectAutumnCupPlaysOn(page, organizer, stateBefore);
+    expect(dialogs).toEqual([]);
+  });
+
+  // @verifies REQ-11
   test('R-TOURNAMENT-STORE: Escape, or a click outside the offer, keeps playing too', async ({ page }) => {
     const organizer = theOrganizer(page);
     const dialogs = recordNativeDialogs(page);
