@@ -199,3 +199,26 @@ Feature: Padel Turrar Tournament Manager
     When I click "Save Tournament" in the round header
     Then "Spring Cup" is listed among the saved tournaments in the settings panel
     And it can be loaded or deleted there with "Load Tournament" and "Delete Tournament"
+
+  # Scenario 11: Starting anew
+  Scenario Outline: New Tournament asks what becomes of the tournament in progress
+    Given a tournament in progress named "Autumn Cup", never saved
+    When I click "New Tournament" in the round header
+    Then I am offered "Save and start new", "Discard and start new" and "Keep playing", with "Keep playing" focused
+    When I <answer>
+    Then "Autumn Cup" is <saved>
+    And the app shows <shown>
+
+    Examples:
+      | answer                         | saved                                  | shown                                   |
+      | choose "Save and start new"    | listed among the saved tournaments     | a new setup, ready for a new tournament |
+      | choose "Discard and start new" | not listed among the saved tournaments | a new setup, ready for a new tournament |
+      | choose "Keep playing"          | not listed among the saved tournaments | "Autumn Cup" as it was, still in play   |
+      | press Escape                   | not listed among the saved tournaments | "Autumn Cup" as it was, still in play   |
+      | click outside the offer        | not listed among the saved tournaments | "Autumn Cup" as it was, still in play   |
+
+  Scenario: A tournament that cannot be saved is kept when saving before starting anew
+    Given a tournament in progress named "Kept Cup", and storage that refuses the saved tournaments
+    When I click "New Tournament" and choose "Save and start new"
+    Then I am told the tournament could not be saved, and was kept
+    And "Kept Cup" is still in play, as it was

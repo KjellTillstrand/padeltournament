@@ -7,6 +7,7 @@
 // R-SCORE-ENTRY tests record a score there.
 const { test, expect } = require('@playwright/test');
 const { STATE_KEY } = require('./storage-keys');
+const { SAVE_AND_START_NEW, startANewTournament } = require('./new-tournament');
 
 const PHONE = { width: 390, height: 844 };
 const PHONE_WIDTHS = [320, 390];
@@ -265,7 +266,7 @@ test.describe('Phone layout', () => {
         await startTheTournament(page, longName);
         await page.click('#saveTournamentBtn');
         // New Tournament (saving the current one) returns to the setup view.
-        await page.click('#newTournamentBtn');
+        await startANewTournament(page, SAVE_AND_START_NEW);
         await expect(page.locator('#startTournamentBtn')).toBeVisible();
         await expect(page.locator('#savedTournamentSelect option', { hasText: longName })).toHaveCount(1);
         await expectNoSidewaysScroll(page);
@@ -302,7 +303,7 @@ test.describe('Phone layout', () => {
 
         // Mexicano round 1 (GENERATE NEXT ROUND) and round 2 (PREVIOUS ROUND too).
         page.on('dialog', (dialog) => dialog.accept());
-        await page.click('#newTournamentBtn');
+        await startANewTournament(page, SAVE_AND_START_NEW);
         await chooseTheTournament(page, { format: 'mexicano', players: 12, courts: 3 });
         await startTheTournament(page, 'Header Cup Mexicano');
         await expectRoundHeaderButtonsOnOneLineAndApart(page);
@@ -509,7 +510,7 @@ test.describe('Phone layout', () => {
 
         // Mexicano: back from round 2 to round 1.
         page.on('dialog', (dialog) => dialog.accept());
-        await page.click('#newTournamentBtn');
+        await startANewTournament(page, SAVE_AND_START_NEW);
         await chooseTheTournament(page, { format: 'mexicano', players: 12, courts: 3 });
         await startTheTournament(page, 'Tap Cup Mexicano');
         const matches = page.locator('.matches-container .match');

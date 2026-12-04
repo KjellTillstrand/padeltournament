@@ -6,6 +6,7 @@
 // viewable. Americano is unaffected.
 const { test, expect } = require('@playwright/test');
 const { STATE_KEY } = require('./storage-keys');
+const { DISCARD_AND_START_NEW, startANewTournament } = require('./new-tournament');
 
 // --- Screenplay kernel (Actor / Task / Question) ---
 class Actor {
@@ -221,8 +222,8 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     const dialogs = [];
     page.on('dialog', (dialog) => {
       dialogs.push(dialog.message());
-      // Decline "save first?" on New Tournament; accept every notice.
-      if (dialog.type() === 'confirm') dialog.dismiss(); else dialog.accept();
+      // Accept every notice. (New Tournament asks in-page, not natively: AB#109.)
+      dialog.accept();
     });
     const organizer = theOrganizer(page);
     // Names that are also Object.prototype keys must play like any other.
@@ -302,8 +303,8 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
 
     // When the Organizer saves it, starts a new tournament, and loads the save,
     await page.click('#saveTournamentBtn');
-    await page.click('#newTournamentBtn');
-    await expect.poll(() => dialogs.length).toBe(3);
+    await startANewTournament(page, DISCARD_AND_START_NEW);
+    await expect.poll(() => dialogs.length).toBe(2);
     await expect(page.locator('#settingsContainer')).toBeVisible();
     await expect(page.locator('#savedTournamentSelect option')).toHaveCount(1);
     await page.click('#loadTournamentBtn');
@@ -342,7 +343,6 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     await expectTheScoresLocked(page);
     expect(dialogs).toEqual([
       'Tournament saved!',
-      'Do you want to save the current tournament before creating a new one?',
       'Ready for a new tournament!',
     ]);
     expect(errors).toEqual([]);
@@ -1048,7 +1048,7 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     test(`A Mexicano tournament replaced by ${replacement} takes its announcement with it`, async ({ page }) => {
       const errors = collectErrors(page);
       page.on('dialog', (dialog) => {
-        // Confirm Delete; decline "save first?" on New Tournament; accept every notice.
+        // Confirm Delete; accept every notice. (New Tournament asks in-page: AB#109.)
         if (dialog.type() !== 'confirm' || dialog.message().startsWith('Are you sure you want to delete')) {
           dialog.accept();
         } else {
@@ -1061,7 +1061,7 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
       // Given a saved Americano tournament,
       await organizer.attemptsTo(StartTheTournament('Saved Americano'));
       await page.click('#saveTournamentBtn');
-      await page.click('#newTournamentBtn');
+      await startANewTournament(page, DISCARD_AND_START_NEW);
       await expect(page.locator('#settingsContainer')).toBeVisible();
       // and a Mexicano tournament whose round waits for every court (courts 1 and 2),
       await organizer.attemptsTo(ChooseMexicanoFor(8), StartTheTournament('Missing Cup'));
@@ -1076,7 +1076,7 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
 
       // When the Organizer replaces it,
       if (replacement === 'New Tournament') {
-        await page.click('#newTournamentBtn');
+        await startANewTournament(page, DISCARD_AND_START_NEW);
         await expect(page.locator('#settingsContainer')).toBeVisible();
       } else if (replacement === 'Delete') {
         await page.click('#toggleSettingsBtn');
@@ -1098,7 +1098,7 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
       await expect(theAnnouncement(page)).toHaveText('');
 
       // And a new Mexicano tournament in that same state is announced afresh.
-      if (replacement === 'Load') await page.click('#newTournamentBtn');
+      if (replacement === 'Load') await startANewTournament(page, DISCARD_AND_START_NEW);
       await organizer.attemptsTo(ChooseMexicanoFor(8), StartTheTournament('Next Cup'));
       await expect(page.locator('.round-header .left')).toHaveText('Round 1');
       expect(await writesToTheAnnouncer(page)).toBe(2);

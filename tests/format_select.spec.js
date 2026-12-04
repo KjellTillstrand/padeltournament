@@ -1,6 +1,7 @@
 // tests/format_select.spec.js
 const { test, expect } = require('@playwright/test');
 const { STATE_KEY } = require('./storage-keys');
+const { DISCARD_AND_START_NEW, startANewTournament } = require('./new-tournament');
 
 // --- Screenplay kernel (Actor / Task / Question) ---
 class Actor {
@@ -214,8 +215,8 @@ test.describe('R-FORMAT-SELECT: Choose the tournament format', () => {
     const dialogs = [];
     page.on('dialog', (dialog) => {
       dialogs.push(dialog.message());
-      // Decline "save first?"; accept the notice.
-      if (dialog.type() === 'confirm') dialog.dismiss(); else dialog.accept();
+      // Accept the notice. (New Tournament asks in-page, not natively: AB#109.)
+      dialog.accept();
     });
     const organizer = theOrganizer(page);
 
@@ -224,8 +225,8 @@ test.describe('R-FORMAT-SELECT: Choose the tournament format', () => {
     await expect(page.locator('.round-header .left')).toHaveText('Round 1');
 
     // When the Organizer starts a new one without saving,
-    await page.click('#newTournamentBtn');
-    await expect.poll(() => dialogs.length).toBe(2);
+    await startANewTournament(page, DISCARD_AND_START_NEW);
+    await expect.poll(() => dialogs.length).toBe(1);
 
     // Then the fresh, nameless Americano setup is stored at once.
     await expect(page.locator('#startTournamentBtn')).toBeEnabled();
@@ -338,8 +339,8 @@ test.describe('R-FORMAT-SELECT: Choose the tournament format', () => {
     await organizer.attemptsTo(StartTheTournament('Draft Cup'));
     await expect(page.locator('.round-header .left')).toHaveText('Round 1');
 
-    // When the Organizer starts a new tournament,
-    await page.click('#newTournamentBtn');
+    // When the Organizer starts a new tournament (without saving),
+    await startANewTournament(page, DISCARD_AND_START_NEW);
     await expect(page.locator('#settingsContainer')).toBeVisible();
 
     // Then the setup shows default names (the chosen format kept) ...

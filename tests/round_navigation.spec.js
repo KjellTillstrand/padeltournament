@@ -1,5 +1,6 @@
 // tests/round_navigation.spec.js
 const { test, expect } = require('@playwright/test');
+const { DISCARD_AND_START_NEW, startANewTournament } = require('./new-tournament');
 
 // --- Screenplay kernel (Actor / Task / Question) ---
 class Actor {
@@ -261,10 +262,8 @@ test.describe('R-ROUND-NAV: Round navigation', () => {
       const dialogs = [];
       page.on('dialog', async (dialog) => {
         dialogs.push(dialog.message());
-        // New asks "save first?": no. Delete asks "are you sure?": yes. Every alert: OK.
-        if (dialog.type() === 'confirm') {
-          if (route === 'New') await dialog.dismiss(); else await dialog.accept();
-        } else await dialog.accept();
+        // Delete asks "are you sure?": yes. Every alert: OK. (New asks in-page.)
+        await dialog.accept();
       });
       const organizer = theOrganizer(page);
       const container = page.locator('#tournamentContainer');
@@ -302,20 +301,22 @@ test.describe('R-ROUND-NAV: Round navigation', () => {
       expect(moduleName, 'the default schedule module was loaded and chosen before it was deleted').not.toBeNull();
 
       // When the Organizer drops the tournament,
+      // (New asks in-page, not natively, AB#109: it is answered "Discard and
+      // start new", so its only native dialog is the notice after.)
       if (route === 'New') {
-        await page.click('#newTournamentBtn');
+        await startANewTournament(page, DISCARD_AND_START_NEW);
       } else {
         // Delete lives in the settings, which the running tournament hides.
         await page.click('#toggleSettingsBtn');
         await page.click('#deleteTournamentBtn');
       }
-      await expect.poll(() => dialogs.length).toBe(2);
-      const expectedDialogs = [
-        route === 'New'
-          ? 'Do you want to save the current tournament before creating a new one?'
-          : 'Are you sure you want to delete "Nav Lost Schedule"? Your secret sauce will vanish forever!',
-        route === 'New' ? 'Ready for a new tournament!' : 'Tournament "Nav Lost Schedule" deleted!',
-      ];
+      const expectedDialogs = route === 'New'
+        ? ['Ready for a new tournament!']
+        : [
+          'Are you sure you want to delete "Nav Lost Schedule"? Your secret sauce will vanish forever!',
+          'Tournament "Nav Lost Schedule" deleted!',
+        ];
+      await expect.poll(() => dialogs.length).toBe(expectedDialogs.length);
       expect(dialogs).toEqual(expectedDialogs);
 
       // Then the schedule's load failure was reported (so the failure path ran),

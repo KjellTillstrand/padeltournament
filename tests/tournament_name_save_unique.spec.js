@@ -1,6 +1,7 @@
 // tests/tournament_name_save_unique.spec.js
 const { test, expect } = require('@playwright/test');
 const { SAVED_TOURNAMENTS_KEY } = require('./storage-keys');
+const { SAVE_AND_START_NEW, DISCARD_AND_START_NEW, startANewTournament } = require('./new-tournament');
 
 test.describe('Tournament Save Unique Name Functionality', () => {
   test.beforeEach(async ({ page }) => {
@@ -31,8 +32,8 @@ test.describe('Tournament Save Unique Name Functionality', () => {
     expect(savedTournaments).toHaveLength(1);
     expect(savedTournaments[0].tournamentName).toBe('Test Tournament');
 
-    // Step 2: Reset state for a new tournament.
-    await page.click('#newTournamentBtn');
+    // Step 2: Reset state for a new tournament (not saving it again).
+    await startANewTournament(page, DISCARD_AND_START_NEW);
     await page.waitForTimeout(500);
 
     // Start a new tournament with the same base name.
@@ -70,8 +71,8 @@ test.describe('Tournament Save Unique Name Functionality', () => {
       await page.fill('#tournamentName', 'Test Tournament');
       await page.click('#startTournamentBtn');
       await page.click('#saveTournamentBtn');
-      await page.click('#newTournamentBtn');
-      await expect.poll(() => dialogs.length).toBe(4);
+      await startANewTournament(page, SAVE_AND_START_NEW);
+      await expect.poll(() => dialogs.length).toBe(3);
       const saved = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), SAVED_TOURNAMENTS_KEY);
       expect(saved.map(t => t.tournamentName)).toEqual(['Test Tournament']);
       await page.selectOption('#formatSelect', format);
