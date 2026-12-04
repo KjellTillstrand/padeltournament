@@ -3,6 +3,9 @@
 // the Requirements' Behavior alone.
 const { test, expect } = require('@playwright/test');
 const { SAVED_TOURNAMENTS_KEY } = require('./storage-keys');
+const {
+  SAVE_AND_START_NEW, DISCARD_AND_START_NEW, theNewTournamentOffer, startANewTournament,
+} = require('./new-tournament');
 
 const savedNames = (page) =>
   page.evaluate((key) => JSON.parse(localStorage.getItem(key) || '[]').map((t) => t.tournamentName),
@@ -27,7 +30,7 @@ async function seedSavedAndStartAnew(page, names) {
     localStorage.setItem(key, JSON.stringify(all.map((n) => ({ ...saved[0], tournamentName: n }))));
   }, [SAVED_TOURNAMENTS_KEY, names]);
   page.on('dialog', (d) => d.dismiss());
-  await page.click('#newTournamentBtn');
+  await startANewTournament(page, DISCARD_AND_START_NEW);
   await expect(page.locator('#startTournamentBtn')).toBeEnabled();
   expect(await savedNames(page)).toEqual(names);
 }
@@ -57,7 +60,7 @@ test.describe('AB#104 spec pass', () => {
     await expect(page.locator('.round-header .left')).toHaveText('Round 2');
     await page.click('#saveTournamentBtn');
     await expect.poll(() => savedNames(page)).toContain('Spring Cup');
-    await page.click('#newTournamentBtn');
+    await startANewTournament(page, DISCARD_AND_START_NEW);
     await expect(page.locator('#startTournamentBtn')).toBeEnabled();
 
     const dropdown = page.locator('#savedTournamentSelect');
@@ -90,8 +93,11 @@ test.describe('AB#104 spec pass', () => {
     await page.click('#startTournamentBtn');
     await expect(page.locator('.round-header .left')).toHaveText('Round 1');
     await page.click('#newTournamentBtn');
-    await expect.poll(() => messages.length).toBeGreaterThan(0);
-    expect(messages[0]).toBe('Do you want to save the current tournament before creating a new one?');
+    // The offer is in-page (AB#109), not a native dialog: it offers to save.
+    const offer = theNewTournamentOffer(page);
+    await expect(offer).toBeVisible();
+    await expect(offer.getByRole('button', { name: SAVE_AND_START_NEW, exact: true })).toBeVisible();
+    expect(messages).toEqual([]);
   });
 
   // @verifies REQ-4

@@ -424,6 +424,44 @@ body {
     background-color: #004d00;
 }
 
+/* New Tournament: what becomes of the tournament in progress (AB#109). Drawn
+   as the confirmation above. Keep playing, the choice that changes nothing, is
+   the filled one; Discard, the one that loses the tournament, is in red.
+   Wide enough for the three buttons on one line where the screen allows. */
+#newTournamentOffer {
+    box-sizing: border-box;
+    width: 36rem;
+    border: 1px solid #ccc;
+    border-radius: 8px;
+    padding: 16px;
+}
+#newTournamentOffer::backdrop {
+    background-color: rgba(0, 0, 0, 0.5);
+}
+#newTournamentOfferTitle {
+    margin: 0 0 10px 0;
+    font-size: 1.3em;
+}
+#newTournamentOfferText {
+    margin: 0 0 16px 0;
+}
+#newTournamentOfferSave {
+    background-color: #fff;
+    color: #006400;
+}
+#newTournamentOfferDiscard {
+    background-color: #fff;
+    color: #a40000;
+    border-color: #a40000;
+}
+#newTournamentOfferKeep {
+    background-color: #006400;
+    color: #fff;
+}
+#newTournamentOfferKeep:hover {
+    background-color: #004d00;
+}
+
 /* Utility Classes */
 .hidden {
     display: none;

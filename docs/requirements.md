@@ -66,7 +66,7 @@ This document outlines the functional and non-functional requirements for the Pa
 - **Tournament Control Functions:**  
   - The user can save, load, and delete tournaments: "Save Tournament" is in the round header; loading and deleting a saved tournament are in the settings panel (reopened during play with the "Tournament Settings" button).
   - Load and Delete act on the saved tournament selected in the list, not on the name in the tournament name field. Delete asks for confirmation, naming the selected tournament, and resets the running tournament only when the deleted save is the running tournament's own; deleting any other saved tournament leaves the running tournament as it is. With no saved tournament selected, or nothing saved any more under the selected name, Delete says so and deletes nothing.
-  - The "New Tournament" function offers an option to save the current tournament before clearing the state for a new setup.
+  - The "New Tournament" function offers an option to save the current tournament before clearing the state for a new setup. On a tournament in progress it asks what becomes of that tournament, with three choices: "Save and start new" saves it, then clears it for a new setup (if it cannot be saved, it is kept, and nothing is cleared); "Discard and start new" clears it without saving; "Keep playing" changes nothing. Keep playing is the choice focused when asked, and closing the question with Escape or a click outside it also keeps playing: the tournament in progress is never cleared unless the Organizer chooses to start anew.
 
 ### 6. Standings and Tiebreak
 - The standings after each round rank players by total points, highest first.

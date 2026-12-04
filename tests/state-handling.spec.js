@@ -4,6 +4,7 @@ const {
   STATE_KEY, SAVED_TOURNAMENTS_KEY, STATE_BACKUP_KEY, LEGACY_STATE_KEY, LEGACY_SAVED_TOURNAMENTS_KEY,
   STATE_MIGRATED_KEY, SAVED_TOURNAMENTS_MIGRATED_KEY,
 } = require('./storage-keys');
+const { SAVE_AND_START_NEW, DISCARD_AND_START_NEW, startANewTournament } = require('./new-tournament');
 
 test.describe('General Functionality of Tournament Manager', () => {
 
@@ -911,19 +912,18 @@ test.describe('Malformed or hostile persisted state', () => {
     expect(stored[0]).not.toHaveProperty('y');
     expect(stored[0].schedule).not.toHaveProperty('x');
 
-    // and "save first?" on New Tournament goes through to a fresh setup.
-    await page.click('#newTournamentBtn');
+    // and "Save and start new" on New Tournament goes through to a fresh setup.
+    await startANewTournament(page, SAVE_AND_START_NEW);
     await expectAFreshSetup(page);
     expect(dialogs).toEqual([
       'Tournament saved!',
-      'Do you want to save the current tournament before creating a new one?',
       'Tournament saved!',
       'Ready for a new tournament!',
     ]);
     expect(errors).toEqual([]);
   });
 
-  test('When saving fails, "save first?" on New Tournament keeps the running tournament', async ({ page }) => {
+  test('When saving fails, "Save and start new" on New Tournament keeps the running tournament', async ({ page }) => {
     const errors = collectErrors(page);
     const dialogs = collectDialogs(page);
     // Given storage that refuses the saved-tournament list, as when it is full
@@ -940,12 +940,11 @@ test.describe('Malformed or hostile persisted state', () => {
     await page.locator('.result-overlay-left input').first().fill('10');
 
     // When the Organizer starts a new tournament and asks to save the current one first.
-    await page.click('#newTournamentBtn');
+    await startANewTournament(page, SAVE_AND_START_NEW);
 
     // Then the save failure is reported and the running tournament is kept.
-    await expect.poll(() => dialogs.length).toBe(3);
+    await expect.poll(() => dialogs.length).toBe(2);
     expect(dialogs).toEqual([
-      'Do you want to save the current tournament before creating a new one?',
       'The tournament could not be saved.',
       'The current tournament was kept, because it could not be saved.',
     ]);
@@ -1020,7 +1019,7 @@ test.describe('Malformed or hostile persisted state', () => {
 
     // And a second tournament of the same name, whose unique-name suffix takes
     // it past the input cap, is saved and restored too.
-    await page.click('#newTournamentBtn');
+    await startANewTournament(page, SAVE_AND_START_NEW);
     await page.fill('#tournamentName', longName);
     await page.click('#startTournamentBtn');
     await expect(page.locator('#tournamentName')).toHaveValue(`${longName}-1`);
@@ -1933,7 +1932,7 @@ test.describe('Malformed or hostile persisted state', () => {
       dialogs.push(dialog.message());
       if (dialog.type() === 'confirm') dialog.dismiss(); else dialog.accept();
     });
-    await page.click('#newTournamentBtn');
+    await startANewTournament(page, DISCARD_AND_START_NEW);
     await expect(page.locator('.round')).toHaveCount(0);
     await page.selectOption('#scheduleSelect', '16p15r.js');
     expect(await storedRaw(page, STATE_KEY)).toBeNull();
@@ -1951,7 +1950,7 @@ test.describe('Malformed or hostile persisted state', () => {
     expect(await storedRaw(next, STATE_KEY)).toBeNull();
     expect(await storedRaw(next, STATE_MIGRATED_KEY)).not.toBeNull();
     expect(await storedRaw(next, LEGACY_STATE_KEY)).toBe(rawState);
-    expect(dialogs).toEqual(['Do you want to save the current tournament before creating a new one?', 'Ready for a new tournament!']);
+    expect(dialogs).toEqual(['Ready for a new tournament!']);
     expect(errors).toEqual([]);
     expect(nextErrors).toEqual([]);
   });
@@ -2620,7 +2619,7 @@ test.describe('Malformed or hostile persisted state', () => {
 
     // Nor when the Organizer resets on purpose: New Tournament on a running one,
     await expectATournamentCanStart(page, 'Reset Cup');
-    await page.click('#newTournamentBtn');
+    await startANewTournament(page, SAVE_AND_START_NEW);
     await expectAFreshSetup(page);
     // or choosing another schedule.
     await page.selectOption('#scheduleSelect', '16p15r.js');
@@ -3226,7 +3225,7 @@ test.describe('Malformed or hostile persisted state', () => {
       dialogs.push(dialog.message());
       if (dialog.type() === 'confirm') dialog.dismiss(); else dialog.accept();
     });
-    await page.click('#newTournamentBtn');
+    await startANewTournament(page, DISCARD_AND_START_NEW);
     await expect(page.locator('.round')).toHaveCount(0);
     await page.selectOption('#scheduleSelect', '16p15r.js');
     expect(await storedRaw(page, STATE_KEY)).toBeNull();
@@ -3239,7 +3238,7 @@ test.describe('Malformed or hostile persisted state', () => {
     await next.goto('/');
     await expectAFreshSetup(next);
     expect(await storedRaw(next, LEGACY_STATE_KEY)).toBe(rawState);
-    expect(dialogs).toEqual(['Do you want to save the current tournament before creating a new one?', 'Ready for a new tournament!']);
+    expect(dialogs).toEqual(['Ready for a new tournament!']);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain('console.error: Could not write the migrated copy of a legacy localStorage value');
     expect(nextErrors).toEqual([]);
@@ -3268,7 +3267,7 @@ test.describe('Malformed or hostile persisted state', () => {
   // stored state), so a court name is typed after it, which saves.
   const LEGACY_STATE_DROPS = [
     ['starts a new tournament without saving it', captureALegacyTournamentInProgress, async (page) => {
-      await page.click('#newTournamentBtn');
+      await startANewTournament(page, DISCARD_AND_START_NEW);
       await expect(page.locator('.round')).toHaveCount(0);
     }, (stored) => {
       expect(stored.tournamentStarted).toBe(false);
@@ -3651,7 +3650,8 @@ test.describe('Schedule select after a restore or a load', () => {
     return errors;
   }
 
-  // Accept every notice; decline "save first?" on New Tournament.
+  // Accept every notice. (The confirm branch is New Tournament's offer from
+  // before AB#109, now an in-page dialog: no confirm reaches it here.)
   function collectDialogs(page) {
     const messages = [];
     page.on('dialog', (dialog) => {
@@ -3707,9 +3707,9 @@ test.describe('Schedule select after a restore or a load', () => {
     // Given a 16-player tournament is saved,
     await startTournament(page, '16p15r.js', 'Saved Sixteen');
     await page.click('#saveTournamentBtn');
-    // and a new tournament is set up at the default size,
-    await page.click('#newTournamentBtn');
-    await expect.poll(() => dialogs.length).toBe(3);
+    // and a new tournament is set up at the default size (declining to save again),
+    await startANewTournament(page, DISCARD_AND_START_NEW);
+    await expect.poll(() => dialogs.length).toBe(2);
     await expect(page.locator('#settingsContainer')).toBeVisible();
     await page.selectOption('#scheduleSelect', '12p11r.js');
     await expect(page.locator('[id^="playerInput_"]')).toHaveCount(12);
@@ -3726,8 +3726,8 @@ test.describe('Schedule select after a restore or a load', () => {
     await expectTheSelectAfterReloadAndInANewTab(page, context, '16p15r.js');
 
     // When the Organizer then starts a New Tournament (declining to save first),
-    await page.click('#newTournamentBtn');
-    await expect.poll(() => dialogs.length).toBe(5);
+    await startANewTournament(page, DISCARD_AND_START_NEW);
+    await expect.poll(() => dialogs.length).toBe(3);
     await expect(page.locator('#settingsContainer')).toBeVisible();
     // Then the new setup keeps the 16-player schedule the select shows,
     // with its default names and one court per four players.
@@ -5397,7 +5397,6 @@ test.describe('A visible warning when the auto-save fails', () => {
     ['Save', disableTheStorage, 'storage was disabled (localStorage was null)', ['Tournament saved!']],
     ['Delete', refuseEveryStorageCall, 'every storage call was refused', [NOTHING_SELECTED]],
     ['New Tournament, saving first', refuseEveryStorageCall, 'every storage call was refused', [
-      'Do you want to save the current tournament before creating a new one?',
       'Tournament saved!',
       'Ready for a new tournament!',
     ]],
@@ -5761,7 +5760,6 @@ test.describe('A visible warning when the auto-save fails', () => {
     ['Load', ['Browser storage is blocked, so the tournament could not be loaded.']],
     ['Delete', ['Browser storage is blocked, so the tournament could not be deleted.']],
     ['New Tournament, saving first', [
-      'Do you want to save the current tournament before creating a new one?',
       SAVE_BLOCKED,
       'The current tournament was kept, because it could not be saved.',
     ]],
@@ -5778,7 +5776,7 @@ test.describe('A visible warning when the auto-save fails', () => {
       await page.click('#toggleSettingsBtn');
       await page.click('#deleteTournamentBtn');
     } else if (action === 'New Tournament, saving first') {
-      await page.click('#newTournamentBtn');
+      await startANewTournament(page, SAVE_AND_START_NEW);
     } else {
       throw new Error(`Unknown action: ${action}`);
     }
@@ -6272,12 +6270,11 @@ test.describe('A visible warning when the auto-save fails', () => {
     const storedState = await storedRaw(page, STATE_KEY);
 
     // when the Organizer starts a new tournament and asks to save the current one first,
-    await page.click('#newTournamentBtn');
+    await startANewTournament(page, SAVE_AND_START_NEW);
 
     // then the failure is reported and the tournament is kept,
-    await expect.poll(() => dialogs.length).toBe(3);
+    await expect.poll(() => dialogs.length).toBe(2);
     expect(dialogs).toEqual([
-      'Do you want to save the current tournament before creating a new one?',
       'The tournament could not be saved.',
       'The current tournament was kept, because it could not be saved.',
     ]);
@@ -6558,8 +6555,8 @@ test.describe('An aborted Start keeps the name typed', () => {
         await page.fill('#tournamentName', 'Cup');
         await page.click('#startTournamentBtn');
         await page.click('#saveTournamentBtn');
-        await page.click('#newTournamentBtn');
-        await expect.poll(() => dialogs.length).toBe(4);
+        await startANewTournament(page, SAVE_AND_START_NEW);
+        await expect.poll(() => dialogs.length).toBe(3);
         expect((await storedJson(page, SAVED_TOURNAMENTS_KEY)).map(t => t.tournamentName)).toEqual(['Cup']);
         await page.selectOption('#formatSelect', format);
 
@@ -6569,8 +6566,8 @@ test.describe('An aborted Start keeps the name typed', () => {
         await page.click('#startTournamentBtn');
 
         // then the Start is refused,
-        await expect.poll(() => dialogs.length).toBe(5);
-        expect(dialogs[4]).toBe(message);
+        await expect.poll(() => dialogs.length).toBe(4);
+        expect(dialogs[3]).toBe(message);
         await expect(page.locator('.round')).toHaveCount(0);
         await expect(page.locator('#startTournamentBtn')).toBeEnabled();
         // and the name input still holds the name typed, as the title does.
@@ -6594,11 +6591,10 @@ test.describe('An aborted Start keeps the name typed', () => {
         expect((await storedJson(page, STATE_KEY)).tournamentName).toBe('Cup-1');
         // and Save stores it as "Cup-1", next to the older "Cup".
         await page.click('#saveTournamentBtn');
-        await expect.poll(() => dialogs.length).toBe(6);
+        await expect.poll(() => dialogs.length).toBe(5);
         expect((await storedJson(page, SAVED_TOURNAMENTS_KEY)).map(t => t.tournamentName)).toEqual(['Cup', 'Cup-1']);
         expect(dialogs).toEqual([
           'Tournament saved!',
-          'Do you want to save the current tournament before creating a new one?',
           'Tournament saved!',
           'Ready for a new tournament!',
           message,

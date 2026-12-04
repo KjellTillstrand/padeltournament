@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { DISCARD_AND_START_NEW, startANewTournament } = require('./new-tournament');
 
 test.describe('Score Auto-Calculation', () => {
   test('R-SCORE-ENTRY, R-POINTS-TOTAL: should auto-calculate opponent score based on global total', async ({ page }) => {
@@ -136,7 +137,7 @@ test.describe('A resumed tournament keeps its points total', () => {
     await expect(savedOption).toHaveCount(1);
 
     // A new tournament set up at 24 (the running one is not saved again).
-    await page.click('#newTournamentBtn');
+    await startANewTournament(page, DISCARD_AND_START_NEW);
     await page.selectOption('#globalTotalPoints', '24');
 
     await page.selectOption('#savedTournamentSelect', await savedOption.getAttribute('value'));

@@ -124,8 +124,9 @@
        #tournamentContainer. They are inert (no clicks, typing or focus) until the
        initial restore has run (see releaseControls): a choice made while the page
        is still loading would act on the not-yet-restored default. (The buttons of
-       #generateConfirmation are the exception: closed, it shows nothing to use
-       until the Generate button in #tournamentContainer opens it.) -->
+       #generateConfirmation and #newTournamentOffer are the exception: closed,
+       they show nothing to use until a button in #tournamentContainer, Generate
+       or New Tournament, opens them.) -->
   <div id="settingsContainer" inert data-inert-until-restored>
     <div class="global-controls">
       <label for="formatSelect">Format:</label>
@@ -233,6 +234,24 @@
     <div class="dialog-buttons">
       <button type="button" id="generateConfirmationBack">Back to scores</button>
       <button type="button" id="generateConfirmationConfirm">Confirm and generate</button>
+    </div>
+  </dialog>
+
+  <!-- New Tournament on a tournament in progress asks what becomes of it
+       (AB#109; see openNewTournamentOffer): saved first, discarded, or kept.
+       Only the first two start anew; Keep playing, Escape and a click outside
+       the dialog change nothing. A modal dialog, outside #tournamentContainer,
+       so no re-render replaces it. -->
+  <dialog id="newTournamentOffer" aria-labelledby="newTournamentOfferTitle"
+    aria-describedby="newTournamentOfferText">
+    <h2 id="newTournamentOfferTitle">Start a new tournament?</h2>
+    <p id="newTournamentOfferText">Starting a new tournament clears the one in progress.
+      Save it first to load it again later; a discarded tournament is gone for good.</p>
+    <div class="dialog-buttons">
+      <button type="button" id="newTournamentOfferSave">Save and start new</button>
+      <button type="button" id="newTournamentOfferDiscard">Discard and start new</button>
+      <!-- Focused on open: the choice that changes nothing. -->
+      <button type="button" id="newTournamentOfferKeep">Keep playing</button>
     </div>
   </dialog>
 
@@ -1093,15 +1112,57 @@
       saveTournamentState();
     });
 
-    // New tournament.
+    // New Tournament. A tournament in progress is never cleared unless the
+    // Organizer chooses so (AB#109): New Tournament asks what becomes of it
+    // (openNewTournamentOffer). With none in progress there is nothing to keep,
+    // and a new setup is made at once. (The button is shown only in a round, so
+    // that takes a re-enabled button or script.)
     function newTournament() {
-      if (confirm("Do you want to save the current tournament before creating a new one?")) {
-        // The Organizer asked to keep it: if it could not be stored, do not discard it.
-        if (!saveTournament()) {
-          alert("The current tournament was kept, because it could not be saved.");
-          return;
-        }
+      if (!tournamentStarted) {
+        startNewTournament();
+        return;
       }
+      openNewTournamentOffer();
+    }
+
+    // Ask what becomes of the tournament in progress: "Save and start new",
+    // "Discard and start new" or "Keep playing". Modal: the page behind it is
+    // inert while it is open. Focus goes to Keep playing, the choice that changes
+    // nothing, so an Enter held or repeated from New Tournament clears nothing.
+    // Keep playing, Escape (the dialog's cancel) and a click outside the dialog
+    // close it and change nothing; focus then returns to New Tournament.
+    function openNewTournamentOffer() {
+      const dialog = document.getElementById("newTournamentOffer");
+      if (dialog.open) return;
+      dialog.returnValue = "";
+      dialog.showModal();
+      document.getElementById("newTournamentOfferKeep").focus();
+    }
+
+    // "Save and start new": save the tournament in progress, then start anew.
+    // The Organizer asked to keep it: if it could not be stored (saveTournament
+    // refused or its write failed), it is not discarded.
+    function saveAndStartNewTournament() {
+      const dialog = document.getElementById("newTournamentOffer");
+      if (!dialog.open) return;
+      dialog.close("save");
+      if (!saveTournament()) {
+        alert("The current tournament was kept, because it could not be saved.");
+        return;
+      }
+      startNewTournament();
+    }
+
+    // "Discard and start new": start anew without saving, as chosen.
+    function discardAndStartNewTournament() {
+      const dialog = document.getElementById("newTournamentOffer");
+      if (!dialog.open) return;
+      dialog.close("discard");
+      startNewTournament();
+    }
+
+    // Drop the tournament held for a new setup.
+    function startNewTournament() {
       // Clear the name first: resetTournamentState saves the new, empty setup.
       document.getElementById("tournamentName").value = "";
       document.getElementById("tournamentTitle").textContent = "Tournament Title";
@@ -1109,6 +1170,30 @@
       document.getElementById("settingsContainer").style.display = "block";
       alert("Ready for a new tournament!");
     }
+
+    document.getElementById("newTournamentOfferSave").addEventListener("click", saveAndStartNewTournament);
+    document.getElementById("newTournamentOfferDiscard").addEventListener("click", discardAndStartNewTournament);
+    document.getElementById("newTournamentOfferKeep").addEventListener("click", function () {
+      document.getElementById("newTournamentOffer").close("keep");
+    });
+    // A click outside the dialog keeps playing. A click on the backdrop targets
+    // the dialog itself, as does one on its own padding: only the click's
+    // position tells them apart.
+    document.getElementById("newTournamentOffer").addEventListener("click", function (event) {
+      if (event.target !== this) return;
+      const box = this.getBoundingClientRect();
+      const inside = event.clientX >= box.left && event.clientX <= box.right &&
+        event.clientY >= box.top && event.clientY <= box.bottom;
+      if (!inside) this.close("keep");
+    });
+    // Back to New Tournament once the offer has closed: still there when the
+    // tournament was kept (Keep playing, Escape, a click outside, a Save that
+    // failed); gone with the round when a new setup replaced it.
+    document.getElementById("newTournamentOffer").addEventListener("close", function () {
+      if (this.open) return;
+      const button = document.getElementById("newTournamentBtn");
+      if (button) button.focus();
+    });
 
 
     function resetTournamentState() {
