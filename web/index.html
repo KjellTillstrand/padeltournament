@@ -242,6 +242,7 @@
        Only the first two start anew; Keep playing, Escape and a click outside
        the dialog change nothing. A modal dialog, outside #tournamentContainer,
        so no re-render replaces it. -->
+  <!-- DEFERRED: AB#166 (drag-select-closes-offer, focus-dropped-after-reset, modal-boilerplate-duplicated) -->
   <dialog id="newTournamentOffer" aria-labelledby="newTournamentOfferTitle"
     aria-describedby="newTournamentOfferText">
     <h2 id="newTournamentOfferTitle">Start a new tournament?</h2>
@@ -1136,12 +1137,42 @@
       if (dialog.open) return;
       dialog.returnValue = "";
       dialog.showModal();
+      newTournamentOfferShownAt = performance.now();
       document.getElementById("newTournamentOfferKeep").focus();
+    }
+
+    // performance.now() when the offer was shown, or when a click or tap on
+    // Discard was last held back (see offerActivationHeldBack).
+    let newTournamentOfferShownAt = 0;
+
+    // Is this click or tap on Discard too soon to be a choice? The second click
+    // or tap of a double one on New Tournament can land on Discard, drawn where
+    // New Tournament was (a small landscape phone, or the page scrolled), before
+    // anything was read. The guard of the Generate confirmation
+    // (confirmGenerateNextRound), on the same terms: a click or tap (detail 1
+    // and up) made within CONFIRM_ACTIVATION_GUARD_MS of the offer being shown,
+    // or of the last one held back, is not taken, and each one held back
+    // restarts the wait; it is judged by event.timeStamp, the clock of
+    // performance.now(). Focus goes back to Keep playing, without scrolling, or a
+    // later Enter would discard from the button the press focused. A keyboard
+    // activation (detail 0) is taken at once: focus starts on Keep playing, so
+    // reaching Discard takes a deliberate Tab.
+    function offerActivationHeldBack(event) {
+      if (!event || !(event.detail > 0)) return false;
+      const now = performance.now();
+      const at = event.timeStamp > 0 && event.timeStamp <= now ? event.timeStamp : now;
+      if (at - newTournamentOfferShownAt >= CONFIRM_ACTIVATION_GUARD_MS) return false;
+      newTournamentOfferShownAt = Math.max(newTournamentOfferShownAt, at);
+      document.getElementById("newTournamentOfferKeep").focus({ preventScroll: true });
+      return true;
     }
 
     // "Save and start new": save the tournament in progress, then start anew.
     // The Organizer asked to keep it: if it could not be stored (saveTournament
     // refused or its write failed), it is not discarded.
+    // Not held back like Discard (offerActivationHeldBack): a Save taken too
+    // soon loses nothing. The tournament is saved, to be loaded again, or, if it
+    // cannot be, kept in play.
     function saveAndStartNewTournament() {
       const dialog = document.getElementById("newTournamentOffer");
       if (!dialog.open) return;
@@ -1154,9 +1185,10 @@
     }
 
     // "Discard and start new": start anew without saving, as chosen.
-    function discardAndStartNewTournament() {
+    function discardAndStartNewTournament(event) {
       const dialog = document.getElementById("newTournamentOffer");
       if (!dialog.open) return;
+      if (offerActivationHeldBack(event)) return;
       dialog.close("discard");
       startNewTournament();
     }

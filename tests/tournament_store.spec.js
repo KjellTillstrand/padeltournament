@@ -469,6 +469,48 @@ test.describe('R-TOURNAMENT-STORE: New Tournament asks what becomes of the tourn
   });
 
   // @verifies REQ-11
+  test('R-TOURNAMENT-STORE: A double click on New Tournament whose second click lands on Discard and start new clears nothing', async ({ page }) => {
+    const organizer = theOrganizer(page);
+    const dialogs = recordNativeDialogs(page);
+    const offer = theNewTournamentOffer(page);
+    // Given "Autumn Cup" in progress, a score recorded, never saved,
+    await organizer.attemptsTo(StartAndScoreAutumnCup);
+    // and the offer drawn so that its Discard button lies exactly where New
+    // Tournament is, as on a small landscape phone (measured once open, then
+    // placed there),
+    await page.click('#newTournamentBtn');
+    await expect(offer).toBeVisible();
+    const offset = await page.evaluate(() => {
+      const dialog = document.getElementById('newTournamentOffer').getBoundingClientRect();
+      const button = document.getElementById('newTournamentOfferDiscard').getBoundingClientRect();
+      return { x: button.left + button.width / 2 - dialog.left, y: button.top + button.height / 2 - dialog.top };
+    });
+    await offer.getByRole('button', { name: KEEP_PLAYING, exact: true }).click();
+    await expect(offer).toBeHidden();
+    const box = await page.locator('#newTournamentBtn').boundingBox();
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.addStyleTag({ content:
+      `#newTournamentOffer { margin: 0; inset: auto; left: ${point.x - offset.x}px; top: ${point.y - offset.y}px; }` });
+    const stateBefore = await storedState(page);
+
+    // when the Organizer double-clicks New Tournament,
+    await page.mouse.dblclick(point.x, point.y);
+
+    // then the second click, which lands on Discard and start new, discards
+    // nothing: the offer stays open over the tournament,
+    await expect(offer).toBeVisible();
+    expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y).id, point)).toBe('newTournamentOfferDiscard');
+    // with the focus on Keep playing, not on the Discard button the press may
+    // have focused, so a following Enter keeps playing too,
+    await expect(offer.getByRole('button', { name: KEEP_PLAYING, exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(offer).toBeHidden();
+    // and "Autumn Cup" plays on as it was, with no native dialog on the way.
+    await expectAutumnCupPlaysOn(page, organizer, stateBefore);
+    expect(dialogs).toEqual([]);
+  });
+
+  // @verifies REQ-11
   test('R-TOURNAMENT-STORE: Escape, or a click outside the offer, keeps playing too', async ({ page }) => {
     const organizer = theOrganizer(page);
     const dialogs = recordNativeDialogs(page);
