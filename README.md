@@ -48,7 +48,10 @@ The UI can be skinned per venue with the `site` query parameter:
 | was     | <https://kjelltillstrand.github.io/padeltournament/?site=was> |
 
 Variants live under `web/sites/<name>/` (background, logo, court styles and
-default court names). Unknown values fall back to `default`.
+default court names). Unknown values fall back to `default`. A variant may omit
+any of those files and then uses the default variant's; `SITE_ASSETS` in
+`web/index.html` lists the files each variant ships (so nothing missing is ever
+requested), and a new variant is added there.
 
 ## Development
 
