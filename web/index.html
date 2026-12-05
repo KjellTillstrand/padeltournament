@@ -2804,14 +2804,6 @@
       }
     }
 
-    // Not used by the app: it no longer delays the standings. Since AB#110 an
-    // entry that may still grow is held, not recorded (see createResultOverlay),
-    // so no partial result reaches the standings to be kept off them, and
-    // AB#93's 300 ms redraw delay is gone. Kept only because the spec pass for
-    // AB#110 (tests/spec_ab110.spec.js) reads it as the standings' redraw delay
-    // to wait past: drop the constant together with that read.
-    const STANDINGS_REDRAW_DELAY_MS = 300;
-
     // Orders tied players and assigns each standings entry its placement, in place.
     // Expects entries sorted by total points (descending). Placements follow standard
     // competition ranking: players sharing a placement repeat it and the next one

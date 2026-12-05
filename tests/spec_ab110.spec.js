@@ -103,14 +103,13 @@ test.describe('AB#110: a slowly typed score completes only when it can no longer
   // @verifies REQ-12
   test('R-SCOREBOARD: while an entry can still grow the standings do not move on the partial digit', async ({ page }) => {
     await startWithPointsTotal(page, 24);
-    const delay = await page.evaluate(() => STANDINGS_REDRAW_DELAY_MS);
     const before = await standingsPoints(page);
     expect(before.length).toBeGreaterThan(0);
     expect(before.every((points) => points === 0)).toBe(true);
 
     // When the Organizer types 1 and stays in the field, past the standings' redraw delay,
     await typeIntoLeftScore(page, '1');
-    await page.waitForTimeout(2 * delay);
+    await page.waitForTimeout(1000);
     // Then nothing is recorded and the standings still read as before.
     await expect(right(page)).toHaveValue('');
     await expectNoResultRecorded(page);

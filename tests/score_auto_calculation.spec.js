@@ -1,6 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { DISCARD_AND_START_NEW, startANewTournament } = require('./new-tournament');
-const { SAVED_TOURNAMENTS_KEY } = require('./storage-keys');
+const { SAVED_TOURNAMENTS_KEY, STATE_KEY } = require('./storage-keys');
 
 test.describe('Score Auto-Calculation', () => {
   test('R-SCORE-ENTRY, R-POINTS-TOTAL: should auto-calculate opponent score based on global total', async ({ page }) => {
@@ -284,5 +284,55 @@ test.describe('Ending a held score entry', () => {
     const saved = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), SAVED_TOURNAMENTS_KEY);
     expect(saved).toHaveLength(1);
     expect(saved[0].schedule.rounds[0].matches[0].result).toEqual({ left: '2', right: '22' });
+  });
+});
+
+// AB#110 binding: the other routes by which a held entry ends, and the one edit
+// after completing that is deliberate.
+test.describe('Binding pins for the held score entry', () => {
+  const left = (page) => page.locator('.result-overlay-left input').first();
+  const right = (page) => page.locator('.result-overlay-right input').first();
+  const storedResult = async (page, roundIndex) => {
+    const state = JSON.parse(await page.evaluate((key) => localStorage.getItem(key), STATE_KEY));
+    return state.schedule.rounds[roundIndex].matches[0].result;
+  };
+
+  // @verifies REQ-10
+  test('R-SCORE-ENTRY: NEXT ROUND activated without leaving the score input records the held digit', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    await left(page).click();
+    await left(page).pressSequentially('1');
+    await expect(right(page)).toHaveValue('');
+
+    // A click that moves no focus (as a tap on some touch browsers).
+    await page.locator('[data-round-step="next"]').evaluate((button) => button.click());
+    await expect.poll(() => storedResult(page, 0)).toEqual({ left: '1', right: '23' });
+  });
+
+  // @verifies REQ-10
+  test('R-SCORE-ENTRY: PREVIOUS ROUND activated without leaving the score input records the held digit', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    await page.locator('[data-round-step="next"]').evaluate((button) => button.click());
+    await expect(page.locator('[data-round-step="previous"]')).toBeVisible();
+    await left(page).click();
+    await left(page).pressSequentially('1');
+    await expect(right(page)).toHaveValue('');
+
+    await page.locator('[data-round-step="previous"]').evaluate((button) => button.click());
+    await expect.poll(() => storedResult(page, 1)).toEqual({ left: '1', right: '23' });
+  });
+
+  // @verifies REQ-10
+  test('R-SCORE-ENTRY: a typed 0 records 0-24 at once and a following digit edits it to 5-19', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    await left(page).click();
+    await left(page).pressSequentially('0');
+    await expect(right(page)).toHaveValue('24');
+    expect(await storedResult(page, 0)).toEqual({ left: '0', right: '24' });
+
+    await left(page).pressSequentially('5');
+    await expect(left(page)).toHaveValue('05');
+    await expect(right(page)).toHaveValue('19');
+    expect(await storedResult(page, 0)).toEqual({ left: '05', right: '19' });
   });
 });
