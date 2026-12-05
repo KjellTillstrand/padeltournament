@@ -1,5 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { DISCARD_AND_START_NEW, startANewTournament } = require('./new-tournament');
+const { SAVED_TOURNAMENTS_KEY, STATE_KEY } = require('./storage-keys');
 
 test.describe('Score Auto-Calculation', () => {
   test('R-SCORE-ENTRY, R-POINTS-TOTAL: should auto-calculate opponent score based on global total', async ({ page }) => {
@@ -68,6 +69,8 @@ test.describe('Point pools', () => {
   // Scenario: An odd pool cannot draw. The two scores always sum to the total, so a
   // draw would need 2 * score = 21, which no whole number satisfies. Exercised
   // through the UI for every score a team can reach in a game to 21, on both sides.
+  // Each score is entered and the input left: 1 and 2 could still grow (to 1x or
+  // 2x), so they complete only then (AB#110).
   test('R-POINT-POOLS: with a points total of 21 the two teams never score equally', async ({ page }) => {
     await startWithPointsTotal(page, 21);
     const matches = page.locator('.result-overlay-container');
@@ -75,8 +78,10 @@ test.describe('Point pools', () => {
     const last = matches.last();
     for (let entered = 0; entered <= 21; entered++) {
       await first.locator('.result-overlay-left input').fill(String(entered));
+      await first.locator('.result-overlay-left input').blur();
       await expect(first.locator('.result-overlay-right input')).toHaveValue(String(21 - entered));
       await last.locator('.result-overlay-right input').fill(String(entered));
+      await last.locator('.result-overlay-right input').blur();
       await expect(last.locator('.result-overlay-left input')).toHaveValue(String(21 - entered));
 
       for (const match of [first, last]) {
@@ -244,4 +249,175 @@ test.describe('One score rule for entry, validation and completion', () => {
       expect(points.every((p) => p === 0)).toBe(true);
     });
   }
+});
+
+// AB#110: an entry that could still grow is held until it ends. Besides a
+// further digit and leaving the input, it ends on Enter, and on a round-header
+// button activated without leaving the input (a tap on some touch browsers
+// moves no focus): that button then acts on the score typed.
+test.describe('Ending a held score entry', () => {
+  test('pressing Enter in the score input completes a held entry', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    const left = page.locator('.result-overlay-left input').first();
+    const right = page.locator('.result-overlay-right input').first();
+    await left.click();
+    await left.pressSequentially('1');
+    await expect(right).toHaveValue('');
+
+    await left.press('Enter');
+    await expect(left).toBeFocused();
+    await expect(right).toHaveValue('23');
+  });
+
+  test('Save Tournament activated without leaving the score input saves the score typed', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    page.on('dialog', (dialog) => dialog.accept());
+    const left = page.locator('.result-overlay-left input').first();
+    const right = page.locator('.result-overlay-right input').first();
+    await left.click();
+    await left.pressSequentially('2');
+    await expect(right).toHaveValue('');
+
+    await page.locator('#saveTournamentBtn').evaluate((button) => button.click());
+    await expect(left).toBeFocused();
+    await expect(right).toHaveValue('22');
+    const saved = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), SAVED_TOURNAMENTS_KEY);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].schedule.rounds[0].matches[0].result).toEqual({ left: '2', right: '22' });
+  });
+});
+
+// AB#110 binding: the other routes by which a held entry ends, and the one edit
+// after completing that is deliberate.
+test.describe('Binding pins for the held score entry', () => {
+  const left = (page) => page.locator('.result-overlay-left input').first();
+  const right = (page) => page.locator('.result-overlay-right input').first();
+  const storedResult = async (page, roundIndex) => {
+    const state = JSON.parse(await page.evaluate((key) => localStorage.getItem(key), STATE_KEY));
+    return state.schedule.rounds[roundIndex].matches[0].result;
+  };
+
+  // @verifies REQ-10
+  test('R-SCORE-ENTRY: NEXT ROUND activated without leaving the score input records the held digit', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    await left(page).click();
+    await left(page).pressSequentially('1');
+    await expect(right(page)).toHaveValue('');
+
+    // A click that moves no focus (as a tap on some touch browsers).
+    await page.locator('[data-round-step="next"]').evaluate((button) => button.click());
+    await expect.poll(() => storedResult(page, 0)).toEqual({ left: '1', right: '23' });
+  });
+
+  // @verifies REQ-10
+  test('R-SCORE-ENTRY: PREVIOUS ROUND activated without leaving the score input records the held digit', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    await page.locator('[data-round-step="next"]').evaluate((button) => button.click());
+    await expect(page.locator('[data-round-step="previous"]')).toBeVisible();
+    await left(page).click();
+    await left(page).pressSequentially('1');
+    await expect(right(page)).toHaveValue('');
+
+    await page.locator('[data-round-step="previous"]').evaluate((button) => button.click());
+    await expect.poll(() => storedResult(page, 1)).toEqual({ left: '1', right: '23' });
+  });
+
+  // @verifies REQ-10
+  test('R-SCORE-ENTRY: a typed 0 records 0-24 at once and a following digit edits it to 5-19', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    await left(page).click();
+    await left(page).pressSequentially('0');
+    await expect(right(page)).toHaveValue('24');
+    expect(await storedResult(page, 0)).toEqual({ left: '0', right: '24' });
+
+    await left(page).pressSequentially('5');
+    await expect(left(page)).toHaveValue('05');
+    await expect(right(page)).toHaveValue('19');
+    expect(await storedResult(page, 0)).toEqual({ left: '05', right: '19' });
+  });
+});
+
+// AB#110 round 2: a held entry is never completed into a tournament other than
+// its own, nor by leaving the page, and the result recorded before it stays.
+test.describe('A held score entry that never ends is dropped', () => {
+  const left = (page) => page.locator('.result-overlay-left input').first();
+  const right = (page) => page.locator('.result-overlay-right input').first();
+  const storedResult = async (page) => {
+    const state = JSON.parse(await page.evaluate((key) => localStorage.getItem(key), STATE_KEY));
+    return state.schedule.rounds[0].matches[0].result;
+  };
+
+  // Type into the first match's left score and stay in the field.
+  async function typeAndStay(page, digit) {
+    await left(page).click();
+    await left(page).pressSequentially(digit);
+  }
+
+  // @verifies REQ-10
+  test('R-SCORE-ENTRY: deleting the running tournament\'s save while a digit is held stores no result for the new setup', async ({ page }) => {
+    page.on('dialog', (dialog) => dialog.accept());
+    await page.goto('/');
+    await page.fill('#tournamentName', 'Held Then Deleted');
+    await page.click('#startTournamentBtn');
+    await page.click('#saveTournamentBtn');
+    await expect(page.locator('#savedTournamentSelect option', { hasText: 'Held Then Deleted' })).toHaveCount(1);
+    await typeAndStay(page, '1');
+    await expect(right(page)).toHaveValue('');
+
+    // Delete activated without leaving the score field (as assistive technology
+    // can): the round is removed from the screen with the digit still held.
+    await page.evaluate(() => { document.getElementById('settingsContainer').style.display = 'block'; });
+    await page.locator('#deleteTournamentBtn').evaluate((button) => button.click());
+    await expect(page.locator('#startTournamentBtn')).toBeEnabled();
+    expect(await storedResult(page)).toBeNull();
+
+    // The next tournament starts with no score on its first match.
+    await page.fill('#tournamentName', 'Next One');
+    await page.click('#startTournamentBtn');
+    await expect(left(page)).toHaveValue('');
+    await expect(right(page)).toHaveValue('');
+    expect(await storedResult(page)).toEqual({ left: '', right: '' });
+  });
+
+  // @verifies REQ-10
+  test('R-SCORE-ENTRY: reloading the page while a digit is held records nothing for it', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    await typeAndStay(page, '1');
+    await expect(right(page)).toHaveValue('');
+
+    await page.reload();
+    await expect(page.locator('.result-overlay-container').first()).toBeVisible();
+    await expect(left(page)).toHaveValue('');
+    await expect(right(page)).toHaveValue('');
+    expect(await storedResult(page)).toEqual({ left: '', right: '' });
+  });
+
+  // @verifies REQ-10
+  test('R-SCORE-ENTRY: reloading the page while a recorded score is emptied keeps the recorded score', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    await typeAndStay(page, '5');
+    await expect(right(page)).toHaveValue('19');
+    await left(page).press('Backspace');
+    await expect(left(page)).toHaveValue('');
+    await expect(right(page)).toHaveValue('');
+
+    await page.reload();
+    await expect(page.locator('.result-overlay-container').first()).toBeVisible();
+    await expect(left(page)).toHaveValue('5');
+    await expect(right(page)).toHaveValue('19');
+    expect(await storedResult(page)).toEqual({ left: '5', right: '19' });
+  });
+
+  // @verifies REQ-10
+  test('R-SCORE-ENTRY: while a recorded score is emptied the recorded score stays saved', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    await typeAndStay(page, '5');
+    await expect(right(page)).toHaveValue('19');
+    await left(page).press('Backspace');
+    await expect(right(page)).toHaveValue('');
+
+    // The save made on leaving the page, without leaving it.
+    await page.evaluate(() => window.dispatchEvent(new Event('beforeunload')));
+    expect(await storedResult(page)).toEqual({ left: '5', right: '19' });
+  });
 });

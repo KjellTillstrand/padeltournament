@@ -37,10 +37,13 @@ const StartTheTournament = (tournamentName) => async (actor) => {
   await actor.page.fill('#tournamentName', tournamentName);
   await actor.page.click('#startTournamentBtn');
 };
-// The left score of match `index` on screen; the right one completes itself.
+// The left score of match `index` on screen, the input then left; the right one
+// completes itself. (A score that could still grow, such as 1 or 2 out of 24, is
+// held until the input is left: AB#110.)
 const EnterTheScore = (index, left) => async (actor) => {
   const match = actor.page.locator('.matches-container .match').nth(index);
   await match.locator('.result-overlay-left input').fill(String(left));
+  await match.locator('.result-overlay-left input').blur();
   await expect(match.locator('.error-message')).toHaveText('');
 };
 const CompleteTheRound = (lefts) => async (actor) => {
@@ -389,8 +392,9 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     await expect(status).not.toContainText('Court 2');
     await expect(page.locator('.matches-container .match.score-missing')).toHaveCount(0);
 
-    // And clearing one again takes the offer back.
+    // And clearing one again (the input then left: AB#110) takes the offer back.
     await page.locator('.matches-container .match').nth(1).locator('.result-overlay-left input').fill('');
+    await page.locator('.matches-container .match').nth(1).locator('.result-overlay-left input').blur();
     await expectTheNextRoundNotOffered(page);
     await expect(status).toContainText('Court 2');
     await expectActivatingItGeneratesNothing(page);
@@ -827,8 +831,10 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
       // and nothing is announced: the courts waited for are the same.
       expect(await writesToTheAnnouncer(page)).toBe(0);
 
-      // When court 1's score is cleared (the missing courts change),
+      // When court 1's score is cleared and its input left (the missing courts
+      // change: an emptied input is held until then, AB#110),
       await matches.nth(0).locator('.result-overlay-left input').fill('');
+      await matches.nth(0).locator('.result-overlay-left input').blur();
 
       // Then that is announced exactly once, naming both courts as they are named now.
       await expect(status).toHaveText(new RegExp(`on: ${escapeRegExp(courtOne)}, Centre\\.`));
@@ -1197,9 +1203,10 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
   // --- Generating asks the Organizer to confirm the scores it locks (AB#95) ---
 
   // Given an 8-player round whose first court is scored 18-6 and whose second
-  // court's score is half typed: the "1" of "12", which the input completes to a
-  // whole 1-23 result. Returns the second court's inputs.
-  async function aRoundCompletedByAHalfTypedScore(page, organizer, tournamentName) {
+  // court's score is half typed: the "1" of "12", focus still in its input. That
+  // entry could still grow, so it is held (AB#110): the round is not complete
+  // yet. Returns the second court's inputs.
+  async function aRoundWithAHalfTypedScore(page, organizer, tournamentName) {
     await organizer.attemptsTo(ChooseMexicanoFor(8), StartTheTournament(tournamentName));
     await organizer.attemptsTo(EnterTheScore(0, 18));
     const second = page.locator('.matches-container .match').nth(1);
@@ -1207,10 +1214,21 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     const right = second.locator('.result-overlay-right input');
     await left.focus();
     await page.keyboard.type('1');
-    await expect(right).toHaveValue('23');
-    await expectTheNextRoundOffered(page);
+    await expect(left).toBeFocused();
+    await expect(right).toHaveValue('');
+    await expectTheNextRoundNotOffered(page);
     return { left, right };
   }
+
+  // The Organizer asks for the next round straight from the half-typed score,
+  // without leaving its input first. Activating Generate ends the entry, so the
+  // "1" is taken as it stands: a whole 1-23 result that completes the round.
+  // (The control was not offered while the entry was held; a real pointer is not
+  // stopped by aria-disabled, so the click is forced: see ActivateTheGenerateControl.)
+  const AskForTheNextRoundStraightFromTheScore = async (actor) => {
+    await actor.page.locator('#generateNextRoundBtn').click({ force: true });
+    await expect(theConfirmation(actor.page)).toBeVisible();
+  };
 
   // Nothing was generated: round 1 alone, on screen and stored, and still editable.
   async function expectNothingGenerated(page, organizer) {
@@ -1224,14 +1242,17 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     const errors = collectErrors(page);
     const organizer = theOrganizer(page);
 
-    // Given a round made complete by a half-typed score (the "1" of "12": 1-23),
-    await aRoundCompletedByAHalfTypedScore(page, organizer, 'Half Cup');
+    // Given a round with a half-typed score (the "1" of "12"),
+    await aRoundWithAHalfTypedScore(page, organizer, 'Half Cup');
+
+    // When the Organizer asks for the next round at that moment, straight from
+    // the score (which makes it a whole 1-23 result, completing the round),
+    await organizer.attemptsTo(AskForTheNextRoundStraightFromTheScore);
+
+    // Then the scores that will be locked are shown as the courts now show them,
+    // the half-typed 1-23 among them,
     const courts = await organizer.asksFor(TheScoresOnTheCourts);
-
-    // When the Organizer asks for the next round at that moment,
-    await organizer.attemptsTo(AskForTheNextRound);
-
-    // Then the scores that will be locked are shown, the half-typed 1-23 among them,
+    expect(courts[1].slice(2, 4)).toEqual(['1', '23']);
     expect(await organizer.asksFor(TheScoresToBeLocked)).toEqual(courts);
     const halfTyped = theConfirmation(page).locator('li').nth(1);
     await expect(halfTyped.locator('.confirm-court')).toHaveText('Court 2');
@@ -1261,9 +1282,10 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     const organizer = theOrganizer(page);
     const generate = page.locator('#generateNextRoundBtn');
 
-    // Given a round made complete by a half-typed score, and the confirmation asked for,
-    const { left, right } = await aRoundCompletedByAHalfTypedScore(page, organizer, 'Back Cup');
-    await organizer.attemptsTo(AskForTheNextRound);
+    // Given a round made complete by a half-typed score, and the confirmation
+    // asked for straight from it,
+    const { left, right } = await aRoundWithAHalfTypedScore(page, organizer, 'Back Cup');
+    await organizer.attemptsTo(AskForTheNextRoundStraightFromTheScore);
 
     // When the Organizer goes back with "Back to scores",
     await organizer.attemptsTo(GoBackToTheScores);
@@ -1364,9 +1386,10 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     const errors = collectErrors(page);
     const organizer = theOrganizer(page);
 
-    // Given a round made complete by a half-typed score, and the confirmation open,
-    const { left, right } = await aRoundCompletedByAHalfTypedScore(page, organizer, 'Inert Cup');
-    await organizer.attemptsTo(AskForTheNextRound);
+    // Given a round made complete by a half-typed score, and the confirmation
+    // open, asked for straight from it,
+    const { left, right } = await aRoundWithAHalfTypedScore(page, organizer, 'Inert Cup');
+    await organizer.attemptsTo(AskForTheNextRoundStraightFromTheScore);
     const shown = await organizer.asksFor(TheScoresToBeLocked);
 
     // When the Organizer taps a score input behind it (one the confirmation does
@@ -1429,14 +1452,17 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     const errors = collectErrors(page);
     const organizer = theOrganizer(page);
 
-    // Given a round made complete by a half-typed score, and the confirmation open,
-    const { left } = await aRoundCompletedByAHalfTypedScore(page, organizer, 'Cleared Cup');
-    await organizer.attemptsTo(AskForTheNextRound);
+    // Given a round made complete by a half-typed score, and the confirmation
+    // open, asked for straight from it,
+    const { left } = await aRoundWithAHalfTypedScore(page, organizer, 'Cleared Cup');
+    await organizer.attemptsTo(AskForTheNextRoundStraightFromTheScore);
 
-    // When that score is cleared under it by script, and the Organizer confirms,
+    // When that score is cleared under it by script, the entry ended there too
+    // (an emptied input is held until it is left: AB#110), and the Organizer confirms,
     await left.evaluate((input) => {
       input.value = '';
       input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('blur'));
     });
     await organizer.attemptsTo(LetTheConfirmGuardPass);
     await theConfirmation(page).getByRole('button', { name: 'Confirm and generate', exact: true }).click();
