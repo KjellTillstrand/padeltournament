@@ -397,37 +397,22 @@ test.describe('R-FORMAT-SELECT: Choose the tournament format', () => {
     expect(errors).toEqual([]);
   });
 
-  // Site assets a variant is known not to ship; their 404 is expected and
-  // nothing else may fail to load.
-  const MISSING_SITE_ASSETS = {
-    default: [],
-    libro: [],
-    was: ['/sites/was/courts.css', '/sites/was/logo.png'],
-  };
-  const isExpectedMissing = (site, url) => {
-    let path;
-    try { path = new URL(url).pathname; } catch { return false; }
-    return MISSING_SITE_ASSETS[site].includes(path);
-  };
-
+  // A variant that does not ship a site asset uses the default variant's (see
+  // tests/site_variants.spec.js), so no site loads anything that fails.
   for (const site of ['default', 'libro', 'was']) {
     test(`R-FORMAT-SELECT: The format choice renders on the ${site} site`, async ({ page }) => {
-      // Script errors, and failed loads of anything but this site's known-missing assets.
+      // Script errors, and failed loads of anything.
       const errors = [];
       page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
       page.on('console', (message) => {
         if (message.type() !== 'error') return;
-        const url = message.location().url;
-        if (message.text().includes('Failed to load resource') && isExpectedMissing(site, url)) return;
-        errors.push(`console.error: ${message.text()} (${url})`);
+        errors.push(`console.error: ${message.text()} (${message.location().url})`);
       });
       page.on('response', (response) => {
-        if (response.status() >= 400 && !isExpectedMissing(site, response.url())) {
-          errors.push(`HTTP ${response.status()}: ${response.url()}`);
-        }
+        if (response.status() >= 400) errors.push(`HTTP ${response.status()}: ${response.url()}`);
       });
       page.on('requestfailed', (request) => {
-        if (!isExpectedMissing(site, request.url())) errors.push(`request failed: ${request.url()}`);
+        errors.push(`request failed: ${request.url()}`);
       });
       const organizer = theOrganizer(page);
 
