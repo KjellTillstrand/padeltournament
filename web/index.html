@@ -206,6 +206,7 @@
   <button id="toggleSettingsBtn" style="display:none;" inert data-inert-until-restored>Tournament Settings</button>
 
   <!-- Tournament container: displays one round at a time -->
+  <!-- DEFERRED: AB#167 (end-entry-header-only, append-only-growth-model) -->
   <div id="tournamentContainer" class="schedule-container" inert data-inert-until-restored></div>
 
   <!-- Mexicano: announces the next round's state (see announceNextRoundState).
@@ -264,6 +265,7 @@
     let courtNames = []; // custom court names, index 0 = court 1; empty = use the default name
     let autoSaveFailing = false; // whether the last auto-save of the state failed (see reportAutoSave)
     let autoSaveRetryTimer = null; // the pending retry of a failed auto-save, if any (see retryFailedAutoSave)
+    let roundViewEpoch = 0; // counts the clears of the round on screen (see clearRoundView)
     // The name the running tournament started under when Start could not check
     // it against the saved tournaments (getUniqueTournamentName), or null: it may
     // be a saved tournament's name. While the name input holds this name, Save
@@ -2060,6 +2062,7 @@
       // that never ends, such as one whose input is replaced on screen or a page
       // left meanwhile, is dropped: nothing of it was recorded.
       let heldInput = null;
+      const viewEpoch = roundViewEpoch; // the round on screen these inputs belong to
       function complete(source, target) {
         heldInput = null;
         updateOpposite(source, target);
@@ -2078,20 +2081,30 @@
         errorSpan.textContent = ''; // an entry still being typed is not an error
       }
       // The Organizer is done with the input: a held entry is completed as it
-      // stands. Not once the input has left the page (a blur some browsers fire
-      // on removal): its match may belong to a tournament replaced meanwhile.
+      // stands. Not once the round on screen has been cleared (clearRoundView):
+      // Chromium blurs a focused input while removing it, still connected to the
+      // page, and its match may by then belong to a tournament replaced (New,
+      // Delete) or to a schedule reset for a new setup.
       function endEntry(source, target) {
-        if (heldInput !== source || !source.isConnected || isRoundLocked(roundIndex)) return;
+        if (heldInput !== source || viewEpoch !== roundViewEpoch || isRoundLocked(roundIndex)) return;
         complete(source, target);
       }
       leftInput.addEventListener('input', function () { onEdit(leftInput, rightInput); });
       rightInput.addEventListener('input', function () { onEdit(rightInput, leftInput); });
       // The entry ends when the Organizer leaves the input, presses Enter in it,
       // or acts in the round header without leaving it (SCORE_ENTRY_END, see
-      // endScoreEntryInProgress).
+      // endScoreEntryInProgress). Leaving the page is not leaving the input:
+      // Firefox blurs it as the page goes, already hidden, and that blur must
+      // not record the held entry or clear an emptied score (the result
+      // recorded before stays, as in the other browsers, which fire no blur).
+      // A switch away that hides the page before the input blurs keeps the entry
+      // held likewise, until it ends after the Organizer is back.
       [[leftInput, rightInput], [rightInput, leftInput]].forEach(([source, target]) => {
         const end = function () { endEntry(source, target); };
-        source.addEventListener('blur', end);
+        source.addEventListener('blur', function () {
+          if (document.visibilityState === 'hidden') return;
+          end();
+        });
         source.addEventListener(SCORE_ENTRY_END, end);
         source.addEventListener('keydown', function (event) {
           if (event.key === 'Enter') end();
@@ -2169,9 +2182,18 @@
       return strip;
     }
 
+    // Clear the round on screen, as every re-render and schedule load does. The
+    // epoch moves first: a held score entry in the round cleared is never
+    // completed afterwards, nor by a blur fired during the removal (Chromium)
+    // (see endEntry in createResultOverlay).
+    function clearRoundView() {
+      roundViewEpoch++;
+      document.getElementById("tournamentContainer").textContent = "";
+    }
+
     function displayRound(roundIndex) {
       const container = document.getElementById("tournamentContainer");
-      container.innerHTML = "";
+      clearRoundView();
       if (!currentSchedule || !currentSchedule.rounds || roundIndex < 0 || roundIndex >= currentSchedule.rounds.length) {
         container.textContent = "Round data not available.";
         return;
@@ -2896,7 +2918,7 @@
         // No schedule to load, but the round shown still leaves the screen, as it
         // does below: its controls must not act on a tournament dropped meanwhile
         // (New or Delete) (AB#112).
-        document.getElementById("tournamentContainer").textContent = "";
+        clearRoundView();
         clearNextRoundAnnouncement();
         return;
       }
@@ -2915,7 +2937,7 @@
       });
       generatePlayerInputs(currentSchedule.players);
       generateCourtNameInputs();
-      document.getElementById("tournamentContainer").innerHTML = "";
+      clearRoundView();
       clearNextRoundAnnouncement();
       removeStoredState();
     }

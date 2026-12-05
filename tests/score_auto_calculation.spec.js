@@ -336,3 +336,88 @@ test.describe('Binding pins for the held score entry', () => {
     expect(await storedResult(page, 0)).toEqual({ left: '05', right: '19' });
   });
 });
+
+// AB#110 round 2: a held entry is never completed into a tournament other than
+// its own, nor by leaving the page, and the result recorded before it stays.
+test.describe('A held score entry that never ends is dropped', () => {
+  const left = (page) => page.locator('.result-overlay-left input').first();
+  const right = (page) => page.locator('.result-overlay-right input').first();
+  const storedResult = async (page) => {
+    const state = JSON.parse(await page.evaluate((key) => localStorage.getItem(key), STATE_KEY));
+    return state.schedule.rounds[0].matches[0].result;
+  };
+
+  // Type into the first match's left score and stay in the field.
+  async function typeAndStay(page, digit) {
+    await left(page).click();
+    await left(page).pressSequentially(digit);
+  }
+
+  // @verifies REQ-10
+  test('R-SCORE-ENTRY: deleting the running tournament\'s save while a digit is held stores no result for the new setup', async ({ page }) => {
+    page.on('dialog', (dialog) => dialog.accept());
+    await page.goto('/');
+    await page.fill('#tournamentName', 'Held Then Deleted');
+    await page.click('#startTournamentBtn');
+    await page.click('#saveTournamentBtn');
+    await expect(page.locator('#savedTournamentSelect option', { hasText: 'Held Then Deleted' })).toHaveCount(1);
+    await typeAndStay(page, '1');
+    await expect(right(page)).toHaveValue('');
+
+    // Delete activated without leaving the score field (as assistive technology
+    // can): the round is removed from the screen with the digit still held.
+    await page.evaluate(() => { document.getElementById('settingsContainer').style.display = 'block'; });
+    await page.locator('#deleteTournamentBtn').evaluate((button) => button.click());
+    await expect(page.locator('#startTournamentBtn')).toBeEnabled();
+    expect(await storedResult(page)).toBeNull();
+
+    // The next tournament starts with no score on its first match.
+    await page.fill('#tournamentName', 'Next One');
+    await page.click('#startTournamentBtn');
+    await expect(left(page)).toHaveValue('');
+    await expect(right(page)).toHaveValue('');
+    expect(await storedResult(page)).toEqual({ left: '', right: '' });
+  });
+
+  // @verifies REQ-10
+  test('R-SCORE-ENTRY: reloading the page while a digit is held records nothing for it', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    await typeAndStay(page, '1');
+    await expect(right(page)).toHaveValue('');
+
+    await page.reload();
+    await expect(page.locator('.result-overlay-container').first()).toBeVisible();
+    await expect(left(page)).toHaveValue('');
+    await expect(right(page)).toHaveValue('');
+    expect(await storedResult(page)).toEqual({ left: '', right: '' });
+  });
+
+  // @verifies REQ-10
+  test('R-SCORE-ENTRY: reloading the page while a recorded score is emptied keeps the recorded score', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    await typeAndStay(page, '5');
+    await expect(right(page)).toHaveValue('19');
+    await left(page).press('Backspace');
+    await expect(left(page)).toHaveValue('');
+    await expect(right(page)).toHaveValue('');
+
+    await page.reload();
+    await expect(page.locator('.result-overlay-container').first()).toBeVisible();
+    await expect(left(page)).toHaveValue('5');
+    await expect(right(page)).toHaveValue('19');
+    expect(await storedResult(page)).toEqual({ left: '5', right: '19' });
+  });
+
+  // @verifies REQ-10
+  test('R-SCORE-ENTRY: while a recorded score is emptied the recorded score stays saved', async ({ page }) => {
+    await startWithPointsTotal(page, 24);
+    await typeAndStay(page, '5');
+    await expect(right(page)).toHaveValue('19');
+    await left(page).press('Backspace');
+    await expect(right(page)).toHaveValue('');
+
+    // The save made on leaving the page, without leaving it.
+    await page.evaluate(() => window.dispatchEvent(new Event('beforeunload')));
+    expect(await storedResult(page)).toEqual({ left: '5', right: '19' });
+  });
+});
