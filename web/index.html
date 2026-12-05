@@ -3205,8 +3205,22 @@
       return true;
     }
 
-    // Site variants shipped under web/sites/. Add a folder here when adding a site.
-    const KNOWN_SITES = ['default', 'libro', 'was'];
+    // Site variants shipped under web/sites/, each with the site assets its own
+    // folder holds. Add a folder here, listing its files, when adding a site. An
+    // asset a site does not ship is taken from sites/default/ (which ships all
+    // four), so no request is made for a file that is not there.
+    // tests/site_variants.spec.js checks these lists against the folders.
+    const SITE_ASSETS = {
+      default: ['bg.jpg', 'courts.css', 'courts.js', 'logo.png'],
+      libro: ['bg.jpg', 'courts.css', 'courts.js', 'logo.png'],
+      was: ['bg.jpg', 'courts.js'],
+    };
+    const KNOWN_SITES = Object.keys(SITE_ASSETS);
+
+    // The site folder an asset is served from: the site's own, else the default's.
+    function siteAssetFolder(site, file) {
+      return SITE_ASSETS[site].includes(file) ? site : 'default';
+    }
 
     function getSiteNameFromURL() {
       const urlParams = new URLSearchParams(window.location.search);
@@ -3223,7 +3237,7 @@
       const site = getSiteNameFromURL()
 
       // Build the path to the background image dynamically
-      const bgUrl = `./sites/${site}/bg.jpg`;
+      const bgUrl = `./sites/${siteAssetFolder(site, 'bg.jpg')}/bg.jpg`;
 
       // Set the background image on the body
       document.body.style.backgroundImage = `url('${bgUrl}')`;
@@ -3235,17 +3249,17 @@
       // Dynamically load the site's court styles
       const link = document.createElement('link');
       link.rel = 'stylesheet';
-      link.href = `./sites/${site}/courts.css`;
+      link.href = `./sites/${siteAssetFolder(site, 'courts.css')}/courts.css`;
       document.head.appendChild(link);
 
       // Load the site's default court names (sets window.siteDefaultCourtNames).
       // Inserted before the load event, so it has run before any round is rendered.
       const courtNamesScript = document.createElement('script');
-      courtNamesScript.src = `./sites/${site}/courts.js`;
+      courtNamesScript.src = `./sites/${siteAssetFolder(site, 'courts.js')}/courts.js`;
       document.head.appendChild(courtNamesScript);
 
       const logoImg = document.getElementById('siteLogo');
-      logoImg.src = `sites/${site}/logo.png`;
+      logoImg.src = `sites/${siteAssetFolder(site, 'logo.png')}/logo.png`;
 
     });
 
