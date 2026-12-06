@@ -1124,7 +1124,8 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
       const watch = { rounds: 0, statusLines: 0 };
       const count = (node) => {
         if (node.nodeType !== Node.ELEMENT_NODE) return;
-        if (node.matches('.round')) watch.rounds += 1;
+        // A round drawn: its body is drawn anew, its header kept (AB#111).
+        if (node.matches('.round-body')) watch.rounds += 1;
         watch.statusLines += node.querySelectorAll('[role="status"], .round-status').length +
           (node.matches('[role="status"], .round-status') ? 1 : 0);
       };

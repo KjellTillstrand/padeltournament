@@ -37,8 +37,9 @@
       outline: 4px dashed #ff8c00;
       outline-offset: 2px;
     }
-    /* In the accessibility tree, off screen: the announcer of the next round's
-       state (#nextRoundAnnouncement), whose visible counterpart is #nextRoundStatus. */
+    /* In the accessibility tree, off screen: the announcers of the next round's
+       state (#nextRoundAnnouncement), whose visible counterpart is #nextRoundStatus,
+       and of the round a step shows (#roundAnnouncement). */
     .visually-hidden {
       position: absolute;
       width: 1px;
@@ -217,6 +218,13 @@
        button's description, #nextRoundStatus, which names courts as they are named now. -->
   <div id="nextRoundAnnouncement" class="visually-hidden" role="status" aria-atomic="true"></div>
 
+  <!-- Announces the round a PREVIOUS or NEXT ROUND step shows (see
+       announceRoundShown, AB#111): a screen reader activation may leave focus on
+       the page, where nothing else says the round changed. Outside
+       #tournamentContainer and visually hidden, as #nextRoundAnnouncement; the
+       visible counterpart is the round's heading. -->
+  <div id="roundAnnouncement" class="visually-hidden" role="status" aria-atomic="true"></div>
+
   <!-- Mexicano: "Generate next round" asks first (AB#95). It lists the scores
        generating would lock, as they stand when asked, and nothing is generated
        until the Organizer confirms (see openGenerateConfirmation). A modal
@@ -267,6 +275,9 @@
     let autoSaveFailing = false; // whether the last auto-save of the state failed (see reportAutoSave)
     let autoSaveRetryTimer = null; // the pending retry of a failed auto-save, if any (see retryFailedAutoSave)
     let roundViewEpoch = 0; // counts the clears of the round on screen (see clearRoundView)
+    // The round on screen's header, kept across its re-renders (see displayRound),
+    // and its parts updated in place; null while no round is shown.
+    let roundHeaderView = null;
     // The name the running tournament started under when Start could not check
     // it against the saved tournaments (getUniqueTournamentName), or null: it may
     // be a saved tournament's name. While the name input holds this name, Save
@@ -893,6 +904,7 @@
         disableSettings();
         document.getElementById("toggleSettingsBtn").style.display = "block";
         clearNextRoundAnnouncement();
+        clearRoundAnnouncement();
         displayRound(currentRoundIndex);
         saveTournamentState();
       }
@@ -2183,27 +2195,35 @@
       return strip;
     }
 
-    // Clear the round on screen, as every re-render and schedule load does. The
-    // epoch moves first: a held score entry in the round cleared is never
-    // completed afterwards, nor by a blur fired during the removal (Chromium)
-    // (see endEntry in createResultOverlay).
+    // Clear the round on screen, its header included, as New, Delete, a schedule
+    // load and a round not available do. The epoch moves first: a held score
+    // entry in the round cleared is never completed afterwards, nor by a blur
+    // fired during the removal (Chromium) (see endEntry in createResultOverlay).
+    // What the round's last step announced goes with it.
     function clearRoundView() {
       roundViewEpoch++;
       document.getElementById("tournamentContainer").textContent = "";
+      roundHeaderView = null;
+      clearRoundAnnouncement();
     }
 
-    function displayRound(roundIndex) {
-      const container = document.getElementById("tournamentContainer");
-      clearRoundView();
-      if (!currentSchedule || !currentSchedule.rounds || roundIndex < 0 || roundIndex >= currentSchedule.rounds.length) {
-        container.textContent = "Round data not available.";
-        return;
-      }
+    // Clear the round on screen but its header (roundHeaderView), which the round
+    // shown next takes over: every re-render of a round shown does. The epoch
+    // moves first, as in clearRoundView. Only what is not the header is removed:
+    // the header, and focus in it, stay where they are.
+    function clearRoundViewButHeader() {
+      roundViewEpoch++;
+      const roundDiv = roundHeaderView.roundDiv;
+      const header = roundHeaderView.header;
+      Array.from(roundDiv.parentNode.childNodes).forEach(node => { if (node !== roundDiv) node.remove(); });
+      Array.from(roundDiv.childNodes).forEach(node => { if (node !== header) node.remove(); });
+    }
 
-      const round = currentSchedule.rounds[roundIndex];
+    // Build the round view's frame: the round and its header, whose parts
+    // displayRound fills in for the round shown. Sets roundHeaderView.
+    function createRoundView() {
       const roundDiv = document.createElement("div");
       roundDiv.className = "round";
-      roundDiv.setAttribute("data-round", round.roundNumber);
 
       // --- Round Header ---
       const roundHeader = document.createElement("div");
@@ -2212,45 +2232,29 @@
       // Left part: Round title.
       const headerLeft = document.createElement("div");
       headerLeft.className = "left";
-      headerLeft.textContent = "Round " + round.roundNumber;
       // A heading, focusable from script only: focus lands here after "Generate
-      // next round", or a round step the new round has no button for, replaces
-      // the button that had it (focusRoundHeading).
+      // next round", or when a round step the new round has no use for goes
+      // while it has focus (focusRoundHeading).
       headerLeft.setAttribute("role", "heading");
       headerLeft.setAttribute("aria-level", "2");
       headerLeft.tabIndex = -1;
 
-      // Center part: Navigation buttons.
+      // Center part: Navigation buttons. The round steps are made once, here,
+      // and put in place for each round shown (see displayRound).
       const headerCenter = document.createElement("div");
       headerCenter.className = "center";
-      if (roundIndex > 0) {
-        const prevBtn = document.createElement("button");
-        prevBtn.innerHTML = "PREVIOUS ROUND"; // left arrow
-        prevBtn.dataset.roundStep = "previous";
-        prevBtn.addEventListener("click", function () {
-          goToRound(currentRoundIndex - 1, prevBtn);
-        });
-        headerCenter.appendChild(prevBtn);
-      }
-      if (roundIndex < currentSchedule.rounds.length - 1) {
-        const nextBtn = document.createElement("button");
-        nextBtn.innerHTML = "NEXT ROUND"; // right arrow
-        nextBtn.dataset.roundStep = "next";
-        nextBtn.addEventListener("click", function () {
-          goToRound(currentRoundIndex + 1, nextBtn);
-        });
-        headerCenter.appendChild(nextBtn);
-      }
-      // Mexicano: the latest round offers the next one, generated from the standings.
-      const latestMexicanoRound = tournamentFormat === "mexicano" && roundIndex === currentSchedule.rounds.length - 1;
-      if (latestMexicanoRound) {
-        const generateBtn = document.createElement("button");
-        generateBtn.id = "generateNextRoundBtn";
-        generateBtn.textContent = "GENERATE NEXT ROUND";
-        generateBtn.setAttribute("aria-describedby", "nextRoundStatus");
-        generateBtn.addEventListener("click", requestNextRound);
-        headerCenter.appendChild(generateBtn);
-      }
+      const prevBtn = document.createElement("button");
+      prevBtn.innerHTML = "PREVIOUS ROUND"; // left arrow
+      prevBtn.dataset.roundStep = "previous";
+      prevBtn.addEventListener("click", function () {
+        goToRound(currentRoundIndex - 1, prevBtn);
+      });
+      const nextBtn = document.createElement("button");
+      nextBtn.innerHTML = "NEXT ROUND"; // right arrow
+      nextBtn.dataset.roundStep = "next";
+      nextBtn.addEventListener("click", function () {
+        goToRound(currentRoundIndex + 1, nextBtn);
+      });
 
       // Right part: Save and New Tournament buttons.
       const headerRight = document.createElement("div");
@@ -2266,8 +2270,9 @@
       newBtn.addEventListener("click", newTournament);
       headerRight.appendChild(newBtn);
 
-      // A score entry held in this round ends before any header button acts
-      // (capture: ahead of the button's own handler).
+      // A score entry held in the round shown ends before any header button acts
+      // (capture: ahead of the button's own handler). Added once: the header is
+      // kept across re-renders.
       roundHeader.addEventListener("click", endScoreEntryInProgress, true);
 
       // Assemble the round header.
@@ -2275,6 +2280,74 @@
       roundHeader.appendChild(headerCenter);
       roundHeader.appendChild(headerRight);
       roundDiv.appendChild(roundHeader);
+
+      roundHeaderView = {
+        roundDiv: roundDiv, header: roundHeader, title: headerLeft, center: headerCenter,
+        previous: prevBtn, next: nextBtn
+      };
+      return roundDiv;
+    }
+
+    // Put a round step of the header in place (shown), or take it out. In
+    // place, the steps come first in the center, PREVIOUS ROUND before NEXT
+    // ROUND. A step in place already is left untouched, focus on it included.
+    function placeRoundStep(step, shown) {
+      const center = roundHeaderView.center;
+      if (!shown) {
+        if (step.parentNode) step.remove();
+        return;
+      }
+      if (step.parentNode === center) return;
+      const previous = roundHeaderView.previous;
+      const before = step !== previous && previous.parentNode === center ? previous.nextSibling : center.firstChild;
+      center.insertBefore(step, before);
+    }
+
+    // Show the round at roundIndex. Once a round is shown its header stays on
+    // screen across re-renders (AB#111): the round number, title, round steps and
+    // Generate are updated in place, never rebuilt. So a round step activated is
+    // the same element in the round it shows, and a screen reader's cursor on
+    // it stays there, as focus does. Everything below the header is drawn anew.
+    function displayRound(roundIndex) {
+      const container = document.getElementById("tournamentContainer");
+      if (!currentSchedule || !currentSchedule.rounds || roundIndex < 0 || roundIndex >= currentSchedule.rounds.length) {
+        clearRoundView();
+        container.textContent = "Round data not available.";
+        return;
+      }
+
+      const round = currentSchedule.rounds[roundIndex];
+      const headerKept = !!roundHeaderView && roundHeaderView.roundDiv.parentNode === container;
+      if (!headerKept) {
+        clearRoundView();
+        container.appendChild(createRoundView());
+      }
+      const roundDiv = roundHeaderView.roundDiv;
+      roundDiv.setAttribute("data-round", round.roundNumber);
+      roundHeaderView.title.textContent = "Round " + round.roundNumber;
+
+      // A round step the round has no use for is gone (no PREVIOUS on the first
+      // round, no NEXT on the last), and back, the same element, where it has.
+      placeRoundStep(roundHeaderView.previous, roundIndex > 0);
+      placeRoundStep(roundHeaderView.next, roundIndex < currentSchedule.rounds.length - 1);
+      // Mexicano: the latest round offers the next one, generated from the
+      // standings; after the round steps, and only on that round.
+      const latestMexicanoRound = tournamentFormat === "mexicano" && roundIndex === currentSchedule.rounds.length - 1;
+      const shownGenerateBtn = roundHeaderView.center.querySelector("#generateNextRoundBtn");
+      if (latestMexicanoRound && !shownGenerateBtn) {
+        const generateBtn = document.createElement("button");
+        generateBtn.id = "generateNextRoundBtn";
+        generateBtn.textContent = "GENERATE NEXT ROUND";
+        generateBtn.setAttribute("aria-describedby", "nextRoundStatus");
+        generateBtn.addEventListener("click", requestNextRound);
+        roundHeaderView.center.appendChild(generateBtn);
+      } else if (!latestMexicanoRound && shownGenerateBtn) {
+        shownGenerateBtn.remove();
+      }
+      // The round shown before goes only now, the header updated: taking out a
+      // focused step (above) lays the page out (observed in Chromium), and with
+      // the round already gone the page, then shorter, lost its scroll position.
+      if (headerKept) clearRoundViewButHeader();
 
       // Mexicano: what the next round waits for (latest round), or why a round is
       // read-only (every earlier one). Filled by updateNextRoundControl. Not a
@@ -2317,7 +2390,6 @@
       roundBody.appendChild(matchesColumn);
 
       roundDiv.appendChild(roundBody);
-      container.appendChild(roundDiv);
 
       updateAllScoreboards();
       updateNextRoundControl();
@@ -2639,7 +2711,8 @@
       setByes(currentSchedule);
       currentRoundIndex = rounds.length - 1;
       displayRound(currentRoundIndex);
-      // The re-render replaced the focused button: focus the new round's heading.
+      // Focus the new round's heading, which says which round is now shown (the
+      // Generate button, kept on the new latest round, would not).
       // (displayRound has already saved once; the save below is a second write
       // of the same state.)
       focusRoundHeading();
@@ -2657,24 +2730,43 @@
       if (heading) heading.focus();
     }
 
-    // Step to another round by its PREVIOUS or NEXT `button`. The re-render
-    // replaces the button, and focus on it would fall to the page. So if it had
-    // focus when activated (Enter or Space), focus the same step's button in the
-    // new round, or the round's heading where there is none (no PREVIOUS on the
-    // first round, no NEXT on the last). Not covered: a screen reader activation
-    // with focus left on the page (iOS VoiceOver; macOS VoiceOver unless keyboard
-    // focus follows its cursor). Focus anywhere else, as a click or tap that does
-    // not focus the button leaves it (Safari), is never moved. A click that does
-    // focus it (Chromium, Firefox) keeps focus there the same way, still with no
-    // focus ring: no keyboard was used.
+    // Step to another round by its PREVIOUS or NEXT `button`. The round header
+    // stays on screen (see displayRound), so the button stays, the same element,
+    // wherever the new round has that step: focus on it (Enter or Space, or a
+    // click that focuses it, as in Chromium and Firefox) stays there, and so
+    // does a screen reader's cursor (AB#111). Where the new round has no such
+    // step (no PREVIOUS on the first round, no NEXT on the last) the button is
+    // gone, and focus it had goes to the round's heading. Focus anywhere else is
+    // never moved: a screen reader activation may leave focus on the page (iOS
+    // VoiceOver; macOS VoiceOver unless keyboard focus follows its cursor), and a
+    // tap, which looks the same, must not have focus put anywhere. The round
+    // shown is announced instead, unless focus went to its heading, which says it.
     function goToRound(roundIndex, button) {
       const hadFocus = document.activeElement === button;
       currentRoundIndex = roundIndex;
       displayRound(currentRoundIndex); // (saves when it shows a round)
-      if (!hadFocus) return;
-      const same = document.querySelector(
-        '#tournamentContainer .round-header [data-round-step="' + button.dataset.roundStep + '"]');
-      if (same) same.focus(); else focusRoundHeading();
+      if (hadFocus && !button.isConnected) {
+        focusRoundHeading();
+        return;
+      }
+      announceRoundShown();
+    }
+
+    // Announce the round on screen by its heading's text, through the polite
+    // live region #roundAnnouncement, in one write. A repeat is a real change of
+    // the text (see announceNextRoundState).
+    function announceRoundShown() {
+      if (!roundHeaderView) return;
+      const text = roundHeaderView.title.textContent;
+      const announcer = document.getElementById("roundAnnouncement");
+      announcer.textContent = announcer.textContent === text ? text + "\u00A0" : text;
+    }
+
+    // The round's last announcement leaves with the round, or the tournament,
+    // it was about.
+    function clearRoundAnnouncement() {
+      const announcer = document.getElementById("roundAnnouncement");
+      if (announcer.textContent !== "") announcer.textContent = "";
     }
 
     // Start a Mexicano tournament: read the named players (as Americano does: a
