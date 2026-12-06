@@ -119,8 +119,8 @@ test.describe('R-ROUND-NAV: Round navigation', () => {
   });
 
   // --- By keyboard (AB#94) ---
-  // Each round is drawn anew, its buttons included: focus on the button used must
-  // not fall to the page, where the next Tab would start again from the top.
+  // Each round is drawn anew, but not its header (AB#111): focus on the button used
+  // must not fall to the page, where the next Tab would start again from the top.
 
   // @verifies REQ-9
   test('R-ROUND-NAV: Keyboard navigation keeps the Organizer\'s place', async ({ page, browserName }) => {
@@ -230,6 +230,116 @@ test.describe('R-ROUND-NAV: Round navigation', () => {
     await organizer.attemptsTo(GoToThePreviousRound);
     expect(await organizer.asksFor(DisplayedRoundTitle)).toBe('Round 1');
     expect(await organizer.asksFor(AFocusRingIsShown)).toBe(false);
+  });
+
+  // --- With focus left on the page (AB#111) ---
+  // iOS VoiceOver's double-tap, and macOS VoiceOver unless keyboard focus follows
+  // its cursor, activate a button with focus left on the page, as a touch tap
+  // does. The screen reader's cursor stays on the control it activated, so the
+  // control must stay in place, the same element, and the round it goes to must
+  // be announced; and, a tap looking the same, no focus may move.
+
+  // @verifies REQ-9
+  test('R-ROUND-NAV: A round step activated with focus left on the page stays the same control in place', async ({ page }) => {
+    const organizer = theOrganizer(page);
+    const stepOf = (step) => page.evaluateHandle(
+      (name) => document.querySelector(`#tournamentContainer [data-round-step="${name}"]`), step);
+    const focusIsOnThePage = () => page.evaluate(() => document.activeElement === document.body);
+
+    // Given a tournament in progress at round 1, with focus left on the page,
+    await organizer.attemptsTo(StartTheTournament('Nav Same Control'));
+    await page.evaluate(() => document.activeElement.blur());
+    expect(await focusIsOnThePage()).toBe(true);
+    const next = await stepOf('next');
+
+    // When the Organizer goes to the next round by a click that leaves focus there,
+    await next.evaluate((button) => button.click());
+    await expect(page.locator('.round-header .left')).toHaveText('Round 2');
+
+    // Then the NEXT ROUND activated is still on screen, the same element, now round 2's,
+    expect(await next.evaluate((button) => button.isConnected &&
+      button === document.querySelector('.round[data-round="2"] [data-round-step="next"]'))).toBe(true);
+    // and focus has not moved.
+    expect(await focusIsOnThePage()).toBe(true);
+
+    // When the Organizer goes back to round 1 the same way, where there is no PREVIOUS ROUND,
+    const previous = await stepOf('previous');
+    await previous.evaluate((button) => button.click());
+    await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+    await expect(theStep(page, 'PREVIOUS ROUND')).toHaveCount(0);
+    expect(await focusIsOnThePage()).toBe(true);
+
+    // Then going on to round 2 again shows the same two controls as before.
+    await next.evaluate((button) => button.click());
+    await expect(page.locator('.round-header .left')).toHaveText('Round 2');
+    expect(await page.evaluate(([nextStep, previousStep]) =>
+      nextStep === document.querySelector('.round[data-round="2"] [data-round-step="next"]') &&
+      previousStep === document.querySelector('.round[data-round="2"] [data-round-step="previous"]'),
+    [next, previous])).toBe(true);
+    expect(await focusIsOnThePage()).toBe(true);
+  });
+
+  // @verifies REQ-9
+  test('R-ROUND-NAV: The round a step goes to is announced politely, and only then', async ({ page }) => {
+    const organizer = theOrganizer(page);
+    const announcement = page.locator('#roundAnnouncement');
+
+    // Given a tournament in progress at round 1, with focus left on the page,
+    await organizer.attemptsTo(StartTheTournament('Nav Announced'));
+    await page.evaluate(() => document.activeElement.blur());
+
+    // When the Organizer goes to the next round by a click that leaves focus there,
+    await page.locator('[data-round-step="next"]').evaluate((button) => button.click());
+
+    // Then the new round's title is announced, in a polite live region,
+    await expect(announcement).toHaveText('Round 2');
+    await expect(announcement).toHaveAttribute('role', 'status');
+
+    // and a redraw of the round that is not a step to another (a score typed,
+    // which redraws the standings) announces nothing.
+    const scoreInputs = page.locator('.result-overlay-container input');
+    await scoreInputs.first().fill('10');
+    await scoreInputs.first().press('Tab');
+    await expect(scoreInputs.nth(1)).not.toHaveValue('');
+    expect(await announcement.textContent()).toBe('Round 2');
+
+    // When the Organizer goes on by keyboard, focus staying on the control used,
+    await theStep(page, 'NEXT ROUND').focus();
+    await page.keyboard.press('Enter');
+
+    // Then the round it shows is announced too,
+    await expect(page.locator('.round-header .left')).toHaveText('Round 3');
+    await expect(theStepOfRound(page, 3, 'NEXT ROUND')).toBeFocused();
+    await expect(announcement).toHaveText('Round 3');
+
+    // and so is going back to a round announced before.
+    await theStep(page, 'PREVIOUS ROUND').evaluate((button) => button.click());
+    await expect(page.locator('.round-header .left')).toHaveText('Round 2');
+    await expect(announcement).toContainText('Round 2');
+  });
+
+  // @verifies REQ-9
+  test('R-ROUND-NAV: Stepping with focus left on the page moves no focus, to the last round too', async ({ page }) => {
+    const organizer = theOrganizer(page);
+    const focusIsOnThePage = () => page.evaluate(() => document.activeElement === document.body);
+
+    // Given a tournament in progress at round 1, with focus left on the page,
+    await organizer.attemptsTo(StartTheTournament('Nav No Focus'));
+    await page.evaluate(() => document.activeElement.blur());
+
+    // When the Organizer goes round by round to the last by clicks that leave focus there,
+    const next = theStep(page, 'NEXT ROUND');
+    let round = 1;
+    while (await next.count() > 0) {
+      expect(round).toBeLessThan(30); // the schedule has an end
+      await next.evaluate((button) => button.click());
+      round += 1;
+      await expect(page.locator('.round-header .left')).toHaveText(`Round ${round}`);
+      // Then focus stays on the page, not on the round title even where NEXT ROUND
+      // is gone (a tap must not put focus there).
+      expect(await focusIsOnThePage()).toBe(true);
+    }
+    await expect(theHeadingOf(page, round)).not.toBeFocused();
   });
 
   // --- A schedule that fails to load (AB#112) ---
@@ -349,4 +459,153 @@ test.describe('R-ROUND-NAV: Round navigation', () => {
       expect(dialogs).toEqual(expectedDialogs);
     });
   }
+});
+
+// --- Binding pins for the kept header (AB#111) ---
+// The header and its buttons outlive every re-render, so what is attached to them
+// once must stay once, and what hangs on the round below them must still go with it.
+test.describe('R-ROUND-NAV: What the kept round header must not change', () => {
+  const { STATE_KEY, SAVED_TOURNAMENTS_KEY } = require('./storage-keys');
+  const leftScore = (page) => page.locator('.result-overlay-left input').first();
+  const rightScore = (page) => page.locator('.result-overlay-right input').first();
+  const storedResult = async (page, roundIndex) => {
+    const state = JSON.parse(await page.evaluate((key) => localStorage.getItem(key), STATE_KEY));
+    return state.schedule.rounds[roundIndex].matches[0].result;
+  };
+  const clickWithoutFocus = (page, step) =>
+    page.locator(`[data-round-step="${step}"]`).evaluate((button) => button.click());
+
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+  });
+
+  // The header is kept, so the listener that ends a held score entry before a header
+  // button acts must be on it once, however many rounds were shown. A second would
+  // end the entry twice. (A second end is a no-op on the score itself, so the ends
+  // are counted where they are sent: at the score input.)
+  // @verifies REQ-9
+  test('R-ROUND-NAV: A header button ends a held score entry once, however many rounds were shown', async ({ page }) => {
+    const organizer = theOrganizer(page);
+    await organizer.attemptsTo(StartTheTournament('Nav One Listener'));
+    for (let round = 2; round <= 4; round++) {
+      await clickWithoutFocus(page, 'next');
+      await expect(page.locator('.round-header .left')).toHaveText(`Round ${round}`);
+    }
+    await clickWithoutFocus(page, 'previous');
+    await expect(page.locator('.round-header .left')).toHaveText('Round 3');
+
+    // Given a score digit held in round 3 (it can still grow, so it is not recorded),
+    await leftScore(page).click();
+    await leftScore(page).pressSequentially('1');
+    await expect(rightScore(page)).toHaveValue('');
+    await leftScore(page).evaluate((input) => {
+      window.scoreEntryEnds = 0;
+      input.addEventListener('scoreentryend', () => { window.scoreEntryEnds += 1; });
+    });
+
+    // When the Organizer taps a header button without the score input blurring,
+    await clickWithoutFocus(page, 'next');
+    await expect(page.locator('.round-header .left')).toHaveText('Round 4');
+
+    // Then the entry was ended exactly once, and the digit recorded.
+    expect(await page.evaluate(() => window.scoreEntryEnds)).toBe(1);
+    expect(await storedResult(page, 2)).toEqual({ left: '1', right: '23' });
+  });
+
+  // A held entry that is not ended before the round goes (a blur while the page is
+  // hidden is not an end) dies with the round: a late end of it, on the input gone
+  // from the page, records nothing. The header's capture listener ends an entry
+  // only for the focused score input, so here nothing ends it first.
+  // @verifies REQ-9
+  test('R-ROUND-NAV: A score entry still held when the round is redrawn is dropped with it', async ({ page }) => {
+    const organizer = theOrganizer(page);
+    await organizer.attemptsTo(StartTheTournament('Nav Held Dropped'));
+
+    // Given a digit held in round 1, focus having left the input while the page
+    // counted as hidden (so the blur did not end the entry),
+    await leftScore(page).click();
+    await leftScore(page).pressSequentially('1');
+    await expect(rightScore(page)).toHaveValue('');
+    const staleInput = await leftScore(page).elementHandle();
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.activeElement.blur();
+      delete document.visibilityState;
+    });
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await expect(rightScore(page)).toHaveValue('');
+
+    // When the Organizer goes to the next round and the held entry is ended late,
+    await clickWithoutFocus(page, 'next');
+    await expect(page.locator('.round-header .left')).toHaveText('Round 2');
+    expect(await staleInput.evaluate((input) => input.isConnected)).toBe(false);
+    await staleInput.evaluate((input) => input.dispatchEvent(new Event('scoreentryend')));
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+
+    // Then nothing was recorded for round 1.
+    const result = await storedResult(page, 0);
+    expect(result === null || (result.left === '' && result.right === '')).toBe(true);
+  });
+
+  // The announcement of a round shown belongs to the tournament showing it: loading
+  // another tournament replaces it (the header stays, so only an explicit clear does).
+  // @verifies REQ-9
+  test('R-ROUND-NAV: Loading a saved tournament leaves no stale round announced', async ({ page }) => {
+    const organizer = theOrganizer(page);
+    const announcement = page.locator('#roundAnnouncement');
+    page.on('dialog', (dialog) => dialog.accept());
+
+    // Given a tournament saved at round 1, and the Organizer on round 3 of it, announced,
+    await organizer.attemptsTo(StartTheTournament('Nav Load Silent'));
+    await page.click('#saveTournamentBtn');
+    await expect.poll(() => page.evaluate(
+      (key) => (JSON.parse(localStorage.getItem(key)) || []).length, SAVED_TOURNAMENTS_KEY)).toBe(1);
+    await clickWithoutFocus(page, 'next');
+    await clickWithoutFocus(page, 'next');
+    await expect(page.locator('.round-header .left')).toHaveText('Round 3');
+    await expect(announcement).toHaveText('Round 3');
+
+    // When the Organizer loads the saved tournament (back at round 1),
+    await page.evaluate(() => { document.getElementById('settingsContainer').style.display = 'block'; });
+    await page.locator('#loadTournamentBtn').evaluate((button) => button.click());
+    await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+
+    // Then no round is announced.
+    await expect(announcement).toHaveText('');
+  });
+
+  // Where keyboard navigation lands focus on the round title, the title says the
+  // round: the live region stays silent then, so it is not said twice. (Elsewhere it
+  // speaks: see "announced politely, and only then".)
+  // @verifies REQ-9
+  test('R-ROUND-NAV: Where focus goes to the round title the round is not announced as well', async ({ page }) => {
+    const organizer = theOrganizer(page);
+    const announcement = page.locator('#roundAnnouncement');
+
+    // Given the Organizer on the round before the last, announced,
+    await organizer.attemptsTo(StartTheTournament('Nav Title Says It'));
+    let round = 1;
+    while (await theStep(page, 'NEXT ROUND').count() > 0) {
+      expect(round).toBeLessThan(30);
+      await clickWithoutFocus(page, 'next');
+      round += 1;
+      await expect(page.locator('.round-header .left')).toHaveText(`Round ${round}`);
+    }
+    const last = round;
+    await clickWithoutFocus(page, 'previous');
+    await expect(page.locator('.round-header .left')).toHaveText(`Round ${last - 1}`);
+    await expect(announcement).toHaveText(`Round ${last - 1}`);
+
+    // When the Organizer goes to the last round by keyboard (NEXT ROUND is gone there),
+    await theStep(page, 'NEXT ROUND').focus();
+    await page.keyboard.press('Enter');
+
+    // Then focus is on the round title, and the live region has not changed.
+    await expect(page.locator('.round-header .left')).toHaveText(`Round ${last}`);
+    await expect(theHeadingOf(page, last)).toBeFocused();
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    await expect(announcement).toHaveText(`Round ${last - 1}`);
+  });
 });
