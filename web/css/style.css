@@ -191,11 +191,13 @@ body {
     padding: 10px;
 }
 
-/* Round Header */
+/* Round Header: the round's title, its controls (center), then Save and New
+   Tournament (right), in this order in the page and on the screen. Its parts
+   align at the top, so no part moves when another grows. */
 .round-header {
     display: flex;
     justify-content: space-between;
-    align-items: center;
+    align-items: flex-start;
     margin-bottom: 10px;
 }
 .round-header .left {
@@ -203,8 +205,6 @@ body {
     font-size: 1.5em;
     font-weight: bold;
 }
-
-
 
 .round-header .center button {
     background-color: #006400; /* Dark green */
@@ -214,18 +214,42 @@ body {
     padding: 8px 16px;
     border-radius: 6px;
     cursor: pointer;
-    margin: 0 10px;
+    margin: 0;
+    min-height: 2.25em; /* the height of its slot */
     transition: background-color 0.3s ease;
+}
+.round-header .center button[data-round-step] {
+    white-space: nowrap;
 }
 
 .round-header .center button:hover {
     background-color: #004d00; /* Darker green */
 }
 
-
+/* The round's controls, each in a slot of its own that is there, the same
+   size, in every round (AB#140): PREVIOUS ROUND, then NEXT ROUND (side by side
+   where they fit, one above the other where not), then, in Mexicano, Generate
+   on a row of its own. A slot is empty in a round without its control, so a
+   step between rounds moves no control, and a second tap where a control was
+   reaches no other. The columns depend on the width of the header alone:
+   11.25em holds PREVIOUS ROUND, the widest step. */
 .round-header .center {
     flex: 1;
-    text-align: center;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.25em), 1fr));
+    gap: 8px 10px;
+}
+.round-control-slot {
+    display: flex;
+    justify-content: center;
+    min-height: 2.25em; /* as tall as its control: an empty slot is as tall as a full one */
+}
+.round-control-slot[hidden] {
+    display: none;
+}
+.round-control-slot.generate-slot {
+    grid-column: 1 / -1;
 }
 
 .round-header .right {
@@ -245,11 +269,11 @@ body {
     background-color: #0056b3;
 }
 
-/* Round Body: Two Columns (swapped order) */
+/* Round Body: Two Columns, the courts, then the scoreboard (their order in the
+   page too) */
 .round-body {
     display: flex;
     gap: 20px;
-    flex-direction: row-reverse;
 }
 
 /* Matches Column (left) */
@@ -492,8 +516,8 @@ body {
    uncovered. tests/phone-layout.spec.js checks this at 320-430px wide, with
    the long and unbroken names it names; it is not a proof for every content. */
 @media (max-width: 600px) {
-    /* DEFERRED: AB#107 (landscape, banner over focused input, tap targets,
-       and the desktop score-error layout) */
+    /* DEFERRED: AB#107 (landscape, banner over focused input, and the
+       desktop score-error layout) */
     body {
         margin: 10px;
     }
@@ -518,10 +542,19 @@ body {
     #settingsContainer .global-controls select {
         max-width: calc(100% - 10px); /* its margin-right is 10px */
     }
-    /* The round header's parts (title, round buttons, Save/New) take their
-       natural width, so a part that does not fit beside the others wraps to a
-       row of its own instead of squeezing its button labels. Within a part, the
-       buttons wrap whole, with space between them on every side. */
+    /* The round header's parts are rows of their own, in the order they are in
+       the page (AB#140): the title, the round's controls, then Save and New
+       Tournament. The controls' slots are the same size in every round (see
+       .round-header .center), so the place of Save and New never depends on the
+       round shown: a tap that went to NEXT ROUND or PREVIOUS ROUND in one round
+       does not land on them in the next. That holds while the page does not
+       scroll between the two taps. When it does (the round shown is shorter and
+       the page, scrolled near its bottom, has its scroll clamped: the residual
+       accepted on AB#92, 2026-10-22, whose harm AB#109's New Tournament offer
+       bounds), the page moves down under the finger, so a second tap reaches
+       what was above the control tapped, and Save and New are below it.
+       Within a row, the buttons wrap whole, with space between them on every
+       side. */
     .round-header {
         flex-wrap: wrap;
         row-gap: 10px;
@@ -529,34 +562,39 @@ body {
     .round-header .left,
     .round-header .center,
     .round-header .right {
-        flex: 1 1 auto;
+        flex: 1 1 100%;
     }
-    .round-header .center,
+    /* 10.25em holds PREVIOUS ROUND with this padding: side by side from about
+       390px wide. */
+    .round-header .center {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.25em), 1fr));
+    }
     .round-header .right {
         display: flex;
         flex-wrap: wrap;
+        justify-content: flex-end;
         gap: 8px 10px;
     }
-    .round-header .center {
-        justify-content: center;
-    }
-    /* Save and New Tournament take the header's first row, alone: their place
-       never depends on the round's navigation buttons, so a tap that went to
-       NEXT ROUND or PREVIOUS ROUND in one round cannot land on them in the next. */
-    .round-header .right {
-        justify-content: flex-end;
-        order: -1;
-        flex-basis: 100%;
+    /* Every header control is a tap target at least 44px tall (WCAG 2.5.5);
+       a round control fills its slot. */
+    .round-control-slot {
+        min-height: 44px;
     }
     .round-header .center button,
     .round-header .right button {
         margin: 0;
+        min-height: 44px;
         white-space: nowrap;
+    }
+    .round-header .center button {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 0 8px;
     }
     /* One column: the courts on top (the scores are entered there), the
        scoreboard below them, both the full width. */
     .round-body {
-        flex-direction: column-reverse;
+        flex-direction: column;
     }
     .scoreboard-container {
         flex: none;
