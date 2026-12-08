@@ -710,6 +710,80 @@ test.describe('Phone layout', () => {
     });
   }
 
+  // The app's own focus must not move the page between the two taps of a double
+  // tap (AB#140, S1). PREVIOUS ROUND into round 1 is gone there, so focus a tap
+  // left on it goes to the round's heading (focusRoundHeading; Chromium focuses
+  // a tapped button, WebKit does not). On a small phone held landscape, with the
+  // step at the top of the screen, the heading above it is off screen: scrolled
+  // into view, it pulled the page down under the finger, and with the settings
+  // open the second tap landed on Load Tournament, which replaced the tournament
+  // in progress, unsaved, with a saved one.
+  test.describe('at 568x320, by touch', () => {
+    test.use({ viewport: { width: 568, height: 320 }, hasTouch: true });
+
+    // @verifies REQ-9
+    test('R-ROUND-NAV: a double tap on a round step at the top of the screen moves no page, and its second tap reaches no setting', async ({ page, browserName }) => {
+      page.on('dialog', (dialog) => dialog.accept());
+      const storedState = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)), STATE_KEY);
+
+      // Given a tournament saved (Old Cup), and another in progress, unsaved, with a score (Live Cup),
+      await page.goto('/');
+      await startTheTournament(page, 'Old Cup');
+      await page.click('#saveTournamentBtn');
+      await startANewTournament(page, SAVE_AND_START_NEW);
+      await startTheTournament(page, 'Live Cup');
+      await recordAScore(page, 0, 15, 9);
+      // on its round 2, with the settings open, Old Cup chosen to load,
+      await page.getByRole('button', { name: 'NEXT ROUND', exact: true }).click();
+      await expect(page.locator('.round-header .left')).toHaveText('Round 2');
+      await page.click('#toggleSettingsBtn');
+      await expect(page.locator('#loadTournamentBtn')).toBeVisible();
+      await expect(page.locator('#savedTournamentSelect option:checked')).toContainText('Old Cup');
+      // and PREVIOUS ROUND at the top of the screen, the round's heading just above it, off screen,
+      const start = await page.evaluate(() => {
+        const step = document.querySelector('[data-round-step="previous"]');
+        window.scrollBy(0, step.getBoundingClientRect().top - 5);
+        const box = step.getBoundingClientRect();
+        return {
+          scrollY: window.scrollY,
+          stepTop: box.top,
+          headingBottom: document.querySelector('.round-header .left').getBoundingClientRect().bottom,
+          tap: { x: box.left + box.width / 2, y: box.top + box.height / 2 },
+        };
+      });
+      expect(start.stepTop, 'the step is at the top of the screen').toBeGreaterThanOrEqual(1);
+      expect(start.stepTop, 'the step is at the top of the screen').toBeLessThanOrEqual(9);
+      expect(start.headingBottom, 'the heading is off screen').toBeLessThanOrEqual(0);
+
+      // When the Organizer taps PREVIOUS ROUND,
+      await page.touchscreen.tap(start.tap.x, start.tap.y);
+      await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+      // (where the tap focused the step, focus is now on the heading, off screen;
+      // WebKit's tap focuses no button, so there nothing moves focus at all)
+      if (browserName !== 'webkit') await expect(page.locator('.round-header .left')).toBeFocused();
+      // Then the page has not moved, and a second tap there reaches no setting.
+      const between = await page.evaluate(({ x, y }) => {
+        const hit = document.elementFromPoint(x, y);
+        return {
+          scrollY: window.scrollY,
+          reached: hit ? (hit.closest('button, select, input')?.textContent || hit.id || hit.className || hit.tagName) : null,
+          inSettings: !!hit?.closest('#settingsContainer'),
+        };
+      }, start.tap);
+      expect.soft(between.scrollY, 'the page moved by ' + (start.scrollY - between.scrollY) + 'px').toBe(start.scrollY);
+      expect.soft(between.inSettings, `the second tap reaches ${between.reached}`).toBe(false);
+
+      // When the second tap of the double tap lands,
+      await page.touchscreen.tap(start.tap.x, start.tap.y);
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
+      // Then Live Cup is still the tournament in progress, its score kept.
+      await expect(page.locator('#tournamentTitle')).toHaveText('Live Cup');
+      const state = await storedState();
+      expect(state.tournamentName).toBe('Live Cup');
+      expect(state.schedule.rounds[0].matches[0].result).toEqual({ left: '15', right: '9' });
+    });
+  });
+
   test.describe('at 480x844', () => {
     test.use({ viewport: { width: 480, height: PHONE.height } });
 

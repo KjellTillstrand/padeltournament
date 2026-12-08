@@ -209,6 +209,7 @@
 
   <!-- Tournament container: displays one round at a time -->
   <!-- DEFERRED: AB#167 (end-entry-header-only, append-only-growth-model) -->
+  <!-- DEFERRED: AB#170 (generate-wrap-grows-slot, landscape-tap-targets-silent) -->
   <div id="tournamentContainer" class="schedule-container" inert data-inert-until-restored></div>
 
   <!-- Mexicano: announces the next round's state (see announceNextRoundState).
@@ -2734,14 +2735,21 @@
     }
 
     // Focus the shown round's heading, found by its round number. Nothing when
-    // no round is shown.
+    // no round is shown. Without scrolling (AB#140, S1): this follows a tap or
+    // click on a round step or on Confirm, and a page scrolled to bring the
+    // heading into view moves under the finger, so the second tap of a double
+    // tap lands on what was above the control tapped (with the settings open,
+    // Load Tournament, which replaces the tournament in progress unasked). Nor
+    // scrolled to its nearest edge afterwards: the heading is off screen exactly
+    // when the step tapped is at the top of the screen, so that scroll moves the
+    // page too.
     function focusRoundHeading() {
       const round = currentSchedule?.rounds?.[currentRoundIndex];
       if (!round) return;
       const roundNumber = String(round.roundNumber);
       const heading = document.querySelector(
         '#tournamentContainer .round[data-round="' + CSS.escape(roundNumber) + '"] .round-header .left');
-      if (heading) heading.focus();
+      if (heading) heading.focus({ preventScroll: true });
     }
 
     // Step to another round by its PREVIOUS or NEXT `button`. The round header
