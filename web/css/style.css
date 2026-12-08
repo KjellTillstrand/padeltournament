@@ -552,7 +552,9 @@ body {
        the page, scrolled near its bottom, has its scroll clamped: the residual
        accepted on AB#92, 2026-10-22, whose harm AB#109's New Tournament offer
        bounds), the page moves down under the finger, so a second tap reaches
-       what was above the control tapped, and Save and New are below it.
+       what was above the control tapped, and Save and New are below it
+       (reasoned, untested: browsers differ in how they clamp and re-anchor
+       a scroll, so no test pins it).
        Within a row, the buttons wrap whole, with space between them on every
        side. */
     .round-header {

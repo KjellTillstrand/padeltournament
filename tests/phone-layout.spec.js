@@ -765,4 +765,69 @@ test.describe('Phone layout', () => {
       });
     }
   }
+
+  // The GENERATE slot is set from the format of every round shown, so a Load
+  // that switches format while the header is kept (AB#111) changes it: there in
+  // a Mexicano tournament (a row of its own, 44px tall, empty before the latest
+  // round), gone entirely in an Americano one (no empty row left behind).
+  for (const width of [390, 1280]) {
+    test.describe(`at ${width}x844`, () => {
+    test.use({ viewport: { width, height: PHONE.height } });
+
+    // @verifies REQ-9
+    test('R-ROUND-NAV: a load that switches the format keeps the header and sets the Generate slot to the format', async ({ page }) => {
+      page.on('dialog', (dialog) => dialog.accept());
+      const slot = () => page.evaluate(() => {
+        const el = document.querySelector('.round-header .generate-slot');
+        const r = el.getBoundingClientRect();
+        return {
+          hidden: el.hidden,
+          height: r.height,
+          generate: !!el.querySelector('#generateNextRoundBtn'),
+          sameHeader: document.querySelector('.round-header') === window.__headerAtStart,
+        };
+      });
+      const load = async (name) => {
+        if (!(await page.locator('#savedTournamentSelect').isVisible())) await page.click('#toggleSettingsBtn');
+        const value = await page.evaluate((n) =>
+          [...document.querySelectorAll('#savedTournamentSelect option')].find((o) => o.textContent.includes(n)).value, name);
+        await page.selectOption('#savedTournamentSelect', value);
+        await page.click('#loadTournamentBtn');
+        await expect(page.locator('#tournamentTitle')).toHaveText(name);
+      };
+
+      await page.goto('/');
+      await startTheTournament(page, 'Switch Americano');
+      await page.click('#saveTournamentBtn');
+      await startANewTournament(page, SAVE_AND_START_NEW);
+      await chooseTheTournament(page, { format: 'mexicano', players: 12, courts: 3 });
+      await startTheTournament(page, 'Switch Mexicano');
+      await page.click('#saveTournamentBtn');
+      await page.evaluate(() => { window.__headerAtStart = document.querySelector('.round-header'); });
+
+      const mexicano = await slot();
+      expect(mexicano.hidden).toBe(false);
+      expect(mexicano.generate).toBe(true);
+
+      // Mexicano on screen, load the Americano one.
+      await load('Switch Americano');
+      await expect(page.locator('#formatSelect')).toHaveValue('americano');
+      const americano = await slot();
+      expect(americano.sameHeader, 'the load kept the header').toBe(true);
+      expect(americano.hidden, 'the Generate slot is gone in Americano').toBe(true);
+      expect(americano.height, 'and leaves no empty row').toBe(0);
+      expect(americano.generate).toBe(false);
+
+      // And back: the slot returns with the Generate button, a full-size tap target.
+      await load('Switch Mexicano');
+      const back = await slot();
+      expect(back.sameHeader, 'the load kept the header').toBe(true);
+      expect(back.hidden).toBe(false);
+      // a phone's tap target is 44px (the desktop's control is smaller)
+      expect(back.height).toBeGreaterThanOrEqual(width < 500 ? 44 : 1);
+      expect(back.generate).toBe(true);
+    });
+  });
+  }
+
 });
