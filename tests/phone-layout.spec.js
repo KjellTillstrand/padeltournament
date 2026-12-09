@@ -631,7 +631,7 @@ test.describe('Phone layout', () => {
       test(`R-ROUND-NAV: on a ${width}px-wide screen, Tab goes through the round header's controls in the order they are shown`, async ({ page, browserName }) => {
         // macOS WebKit's Tab skips buttons (a platform default: Full Keyboard Access is off).
         test.skip(browserName === 'webkit' && process.platform === 'darwin',
-          'DEFERRED: AB#131: macOS WebKit Tab does not reach buttons');
+          'AB#131 permanent skip (operator, 2026-10-31): macOS WebKit Tab does not reach buttons unless Full Keyboard Access is on (Option+Tab does); CI Linux WebKit runs this spec');
         await everyHeaderControl(page, async (where) => {
           // From the round's heading, Tab by Tab until focus leaves the header.
           await page.locator('.round-header .left').focus();

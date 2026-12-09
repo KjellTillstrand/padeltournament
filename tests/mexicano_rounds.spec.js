@@ -1,4 +1,5 @@
 // tests/mexicano_rounds.spec.js
+// DEFERRED: AB#171 (dead-guard-wait-keyboard, screenplay-kernel-duplicated)
 //
 // R-MEXICANO-ROUNDS (AB#59): a Mexicano tournament is played one round at a
 // time. The next round is offered only when the current one is complete,
@@ -715,7 +716,7 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     // macOS WebKit's Tab skips buttons (a platform default: Full Keyboard Access is off),
     // so this keyboard path runs on Linux WebKit, which CI uses, and not on a Mac.
     test.skip(browserName === 'webkit' && process.platform === 'darwin',
-      'DEFERRED: AB#131: macOS WebKit Tab does not reach buttons');
+      'AB#131 permanent skip (operator, 2026-10-31): macOS WebKit Tab does not reach buttons unless Full Keyboard Access is on (Option+Tab does); CI Linux WebKit runs this spec');
     const errors = collectErrors(page);
     const organizer = theOrganizer(page);
 
@@ -882,7 +883,7 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     // macOS WebKit's Tab skips buttons (a platform default: Full Keyboard Access is off),
     // so this keyboard path runs on Linux WebKit, which CI uses, and not on a Mac.
     test.skip(browserName === 'webkit' && process.platform === 'darwin',
-      'DEFERRED: AB#131: macOS WebKit Tab does not reach buttons');
+      'AB#131 permanent skip (operator, 2026-10-31): macOS WebKit Tab does not reach buttons unless Full Keyboard Access is on (Option+Tab does); CI Linux WebKit runs this spec');
     const errors = collectErrors(page);
     const organizer = theOrganizer(page);
 
@@ -966,7 +967,7 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     // macOS WebKit's Tab skips buttons (a platform default: Full Keyboard Access is off),
     // so this keyboard path runs on Linux WebKit, which CI uses, and not on a Mac.
     test.skip(browserName === 'webkit' && process.platform === 'darwin',
-      'DEFERRED: AB#131: macOS WebKit Tab does not reach buttons');
+      'AB#131 permanent skip (operator, 2026-10-31): macOS WebKit Tab does not reach buttons unless Full Keyboard Access is on (Option+Tab does); CI Linux WebKit runs this spec');
     const errors = collectErrors(page);
     const organizer = theOrganizer(page);
     const title = page.locator('.round-header .left');
