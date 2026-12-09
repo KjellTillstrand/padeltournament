@@ -712,7 +712,20 @@ body {
    header is one row, as on a desktop, so it is no taller than its controls:
    the title, then the round's controls, then Save and New Tournament. The title
    and Save and New take the width they need, the same in every round ("Round
-   23" fits 5em), and the controls the rest, so no control moves between rounds. */
+   23" fits 5em), and the controls the rest, so no control moves between rounds.
+
+   The controls' two columns need the room that is left: 2 x 10.25em and a gap,
+   about 340px. Save and New Tournament are buttons, and a button takes the
+   platform's own font unless told otherwise, so its width swung with the
+   platform: the pair is 230px on macOS, 290px on Linux with Liberation Sans, and
+   325px on a Linux runner with DejaVu Sans (the CI of AB#107, run 48401901790).
+   That left the controls 338px, under the 370px that two 11.25em columns of the
+   bands above need, so they fell to one column: a third row, 52px taller, and
+   the first court's score inputs below the screen. So here the buttons use the
+   page's font, as the text around them does, and the columns are the phone
+   band's 10.25em, which holds PREVIOUS ROUND with the same 8px padding; Save
+   and New take 8px less padding. A screen too narrow for two columns still has
+   one. */
 @media (min-width: 601px) and (max-height: 500px) {
     .round-header {
         flex-wrap: nowrap;
@@ -723,8 +736,19 @@ body {
     }
     .round-header .center {
         flex: 1 1 0;
+        grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 10.25em), calc(50% - 5px)), 1fr));
+    }
+    .round-header .center button,
+    .round-header .right button {
+        font-family: inherit;
+    }
+    .round-header .center button {
+        padding: 0 8px;
     }
     .round-header .right {
         flex: 0 0 auto;
+    }
+    .round-header .right button {
+        padding: 5px 8px;
     }
 }
