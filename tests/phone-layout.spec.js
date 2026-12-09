@@ -740,9 +740,11 @@ test.describe('Phone layout', () => {
       await expect(page.locator('#loadTournamentBtn')).toBeVisible();
       await expect(page.locator('#savedTournamentSelect option:checked')).toContainText('Old Cup');
       // and PREVIOUS ROUND at the top of the screen, the round's heading just above it, off screen,
+      // (scrolled to a whole pixel: a fractional offset reads 1px apart across
+      // a re-render on WebKit, with nothing moved)
       const start = await page.evaluate(() => {
         const step = document.querySelector('[data-round-step="previous"]');
-        window.scrollBy(0, step.getBoundingClientRect().top - 5);
+        window.scrollTo(0, Math.round(window.scrollY + step.getBoundingClientRect().top - 5));
         const box = step.getBoundingClientRect();
         return {
           scrollY: window.scrollY,
@@ -770,7 +772,8 @@ test.describe('Phone layout', () => {
           inSettings: !!hit?.closest('#settingsContainer'),
         };
       }, start.tap);
-      expect.soft(between.scrollY, 'the page moved by ' + (start.scrollY - between.scrollY) + 'px').toBe(start.scrollY);
+      // (2px of rounding allowed; the move this guards against is 179px)
+      expect.soft(Math.abs(between.scrollY - start.scrollY), 'the page moved by ' + (start.scrollY - between.scrollY) + 'px').toBeLessThanOrEqual(2);
       expect.soft(between.inSettings, `the second tap reaches ${between.reached}`).toBe(false);
 
       // When the second tap of the double tap lands,
