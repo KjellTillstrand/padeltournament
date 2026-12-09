@@ -528,6 +528,265 @@ test.describe('Phone layout', () => {
     });
   }
 
+  // --- The round header's controls (AB#140) ---
+
+  // Every round-header button, in the page's order: its label, its box on the
+  // screen, and the box of the header part it is in (the title, the round's
+  // controls, or Save and New Tournament).
+  const headerControls = (page) => page.evaluate(() => {
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left, y: r.top, width: r.width, height: r.height };
+    };
+    return [...document.querySelectorAll('.round-header button')].map((button) => ({
+      label: button.textContent,
+      ...box(button),
+      part: box(button.closest('.round-header > *')),
+    }));
+  });
+  // A box comes before another in reading order: a row above it, or on the same
+  // row (the two overlap vertically) to its left.
+  const boxReadsBefore = (a, b) =>
+    b.y >= a.y + a.height ||
+    (b.y < a.y + a.height && a.y < b.y + b.height && b.x >= a.x + a.width);
+  // The header is read part by part (side by side on a wide screen, one below
+  // the other on a phone), and each part row by row.
+  const partOf = (control) => [control.part.x, control.part.y, control.part.width, control.part.height].join();
+  const readsBefore = (a, b) =>
+    partOf(a) === partOf(b) ? boxReadsBefore(a, b) : boxReadsBefore(a.part, b.part);
+  // What a tap at a point of the screen reaches: the label of the button there, or
+  // null where there is none.
+  const buttonAt = (page, point) => page.evaluate(({ x, y }) => {
+    const button = document.elementFromPoint(x, y)?.closest('button');
+    return button ? button.textContent : null;
+  }, point);
+  const centreOf = (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+
+  // An Americano round 2 (PREVIOUS ROUND, NEXT ROUND, Save, New) and a Mexicano
+  // round 1 (GENERATE NEXT ROUND, Save, New): every kind of round-header control.
+  async function everyHeaderControl(page, check) {
+    await page.goto('/');
+    await startTheTournament(page, 'Controls Cup');
+    await page.getByRole('button', { name: 'NEXT ROUND', exact: true }).click();
+    await expect(page.locator('.round-header .left')).toHaveText('Round 2');
+    await check('Americano round 2');
+    page.on('dialog', (dialog) => dialog.accept());
+    await startANewTournament(page, SAVE_AND_START_NEW);
+    await chooseTheTournament(page, { format: 'mexicano', players: 12, courts: 3 });
+    await startTheTournament(page, 'Controls Cup Mexicano');
+    await check('Mexicano round 1');
+  }
+
+  for (const width of PHONE_WIDTHS) {
+    test.describe(`at ${width}x844`, () => {
+      test.use({ viewport: { width, height: PHONE.height } });
+
+      // A finger needs a target of 44 CSS pixels (WCAG 2.5.5): PREVIOUS ROUND,
+      // NEXT ROUND, GENERATE NEXT ROUND, Save and New Tournament are all one.
+      // @verifies REQ-10
+      test(`R-SCORE-ENTRY: on a ${width}px-wide screen, every round-header control is at least 44px tall and wide`, async ({ page }) => {
+        await everyHeaderControl(page, async (where) => {
+          const controls = await headerControls(page);
+          expect(controls.length, where).toBeGreaterThan(2);
+          for (const { label, width: w, height: h } of controls) {
+            expect(h, `${label} (${where}) height`).toBeGreaterThanOrEqual(44);
+            expect(w, `${label} (${where}) width`).toBeGreaterThanOrEqual(44);
+          }
+        });
+      });
+    });
+  }
+
+  for (const width of [320, 390, 1280]) {
+    test.describe(`at ${width}x844`, () => {
+      test.use({ viewport: { width, height: PHONE.height } });
+
+      // What is read first is what is shown first (WCAG 1.3.2, 2.4.3): the
+      // round header's controls, in the page, in the order they are shown, and
+      // the round's courts before its scoreboard, as they are shown.
+      // @verifies REQ-10
+      test(`R-SCORE-ENTRY: on a ${width}px-wide screen, the round is in the page in the order it is shown`, async ({ page }) => {
+        await everyHeaderControl(page, async (where) => {
+          const controls = await headerControls(page);
+          for (let i = 1; i < controls.length; i++) {
+            expect(readsBefore(controls[i - 1], controls[i]),
+              `${controls[i - 1].label} is shown before ${controls[i].label} (${where})`).toBe(true);
+          }
+          const body = await page.evaluate(() => {
+            const matches = document.querySelector('.round-body .matches-column');
+            const scoreboard = document.querySelector('.round-body .scoreboard-container');
+            const m = matches.getBoundingClientRect();
+            const s = scoreboard.getBoundingClientRect();
+            return {
+              shownFirst: s.top >= m.bottom || s.left >= m.right,
+              inThePageFirst: !!(matches.compareDocumentPosition(scoreboard) & Node.DOCUMENT_POSITION_FOLLOWING),
+            };
+          });
+          expect(body.shownFirst, `the courts are shown before the scoreboard (${where})`).toBe(true);
+          expect(body.inThePageFirst, `the courts come before the scoreboard in the page (${where})`).toBe(true);
+        });
+      });
+
+      // @verifies REQ-9
+      test(`R-ROUND-NAV: on a ${width}px-wide screen, Tab goes through the round header's controls in the order they are shown`, async ({ page, browserName }) => {
+        // macOS WebKit's Tab skips buttons (a platform default: Full Keyboard Access is off).
+        test.skip(browserName === 'webkit' && process.platform === 'darwin',
+          'DEFERRED: AB#131: macOS WebKit Tab does not reach buttons');
+        await everyHeaderControl(page, async (where) => {
+          // From the round's heading, Tab by Tab until focus leaves the header.
+          await page.locator('.round-header .left').focus();
+          const tabbed = [];
+          for (;;) {
+            await page.keyboard.press('Tab');
+            const label = await page.evaluate(() =>
+              document.activeElement.closest('.round-header') ? document.activeElement.textContent : null);
+            if (label === null) break;
+            tabbed.push(label);
+            expect(tabbed.length).toBeLessThan(10);
+          }
+          const shown = (await headerControls(page)).sort((a, b) => (readsBefore(a, b) ? -1 : 1));
+          expect(tabbed, where).toEqual(shown.map((control) => control.label));
+        });
+      });
+
+      // A step between rounds leaves every header control where it was, so the
+      // second tap of a double tap lands on the control tapped or on nothing:
+      // never on another control (New Tournament's offer can discard the
+      // tournament; GENERATE NEXT ROUND locks the round's scores).
+      // @verifies REQ-9
+      test(`R-ROUND-NAV: on a ${width}px-wide screen, a round step moves no header control, and a second tap reaches no other control`, async ({ page }) => {
+        const seen = new Map(); // label -> its box on the page when first shown
+        async function expectEveryControlInItsPlace(where) {
+          const scroll = await page.evaluate(() => [window.scrollX, window.scrollY]);
+          for (const control of await headerControls(page)) {
+            const box = [control.x + scroll[0], control.y + scroll[1], control.width, control.height].map(Math.round);
+            if (!seen.has(control.label)) seen.set(control.label, box);
+            expect(box, `${control.label} (${where})`).toEqual(seen.get(control.label));
+          }
+        }
+        // Tap a step, then tap again where it was on the screen.
+        async function stepAndTapAgain(name, round) {
+          const step = page.getByRole('button', { name, exact: true });
+          await step.scrollIntoViewIfNeeded();
+          const tapped = centreOf(await step.boundingBox());
+          await step.click();
+          await expect(page.locator('.round-header .left')).toHaveText('Round ' + round);
+          const reached = await buttonAt(page, tapped);
+          expect([name, null], `the second tap on ${name}, into round ${round}`).toContain(reached);
+          await expectEveryControlInItsPlace('round ' + round);
+        }
+
+        // Americano, 12 players: 11 rounds, forward to the last and back to the first.
+        await page.goto('/');
+        await startTheTournament(page, 'Slot Cup');
+        await expectEveryControlInItsPlace('round 1');
+        for (let round = 2; round <= 11; round++) await stepAndTapAgain('NEXT ROUND', round);
+        for (let round = 10; round >= 1; round--) await stepAndTapAgain('PREVIOUS ROUND', round);
+
+        // Mexicano: GENERATE NEXT ROUND on the latest round only.
+        seen.clear();
+        page.on('dialog', (dialog) => dialog.accept());
+        await startANewTournament(page, SAVE_AND_START_NEW);
+        await chooseTheTournament(page, { format: 'mexicano', players: 12, courts: 3 });
+        await startTheTournament(page, 'Slot Cup Mexicano');
+        await expectEveryControlInItsPlace('round 1, the latest');
+        const generate = await page.locator('#generateNextRoundBtn').boundingBox();
+        for (const id of ['#saveTournamentBtn', '#newTournamentBtn']) {
+          const box = await page.locator(id).boundingBox();
+          const apart = generate.x + generate.width <= box.x || box.x + box.width <= generate.x ||
+            generate.y + generate.height <= box.y || box.y + box.height <= generate.y;
+          expect(apart, `GENERATE NEXT ROUND clear of ${id}`).toBe(true);
+        }
+        const matches = page.locator('.matches-container .match');
+        for (let i = 0; i < 3; i++) await matches.nth(i).locator('.result-overlay-left input').fill('12');
+        await generateTheNextRound(page);
+        await expect(page.locator('.round-header .left')).toHaveText('Round 2');
+        await expectEveryControlInItsPlace('round 2, the latest');
+        // NEXT ROUND on round 1, then GENERATE NEXT ROUND on round 2: a double tap
+        // on NEXT ROUND must not reach GENERATE NEXT ROUND.
+        await stepAndTapAgain('PREVIOUS ROUND', 1);
+        await stepAndTapAgain('NEXT ROUND', 2);
+      });
+    });
+  }
+
+  // The app's own focus must not move the page between the two taps of a double
+  // tap (AB#140, S1). PREVIOUS ROUND into round 1 is gone there, so focus a tap
+  // left on it goes to the round's heading (focusRoundHeading; Chromium focuses
+  // a tapped button, WebKit does not). On a small phone held landscape, with the
+  // step at the top of the screen, the heading above it is off screen: scrolled
+  // into view, it pulled the page down under the finger, and with the settings
+  // open the second tap landed on Load Tournament, which replaced the tournament
+  // in progress, unsaved, with a saved one.
+  test.describe('at 568x320, by touch', () => {
+    test.use({ viewport: { width: 568, height: 320 }, hasTouch: true });
+
+    // @verifies REQ-9
+    test('R-ROUND-NAV: a double tap on a round step at the top of the screen moves no page, and its second tap reaches no setting', async ({ page, browserName }) => {
+      page.on('dialog', (dialog) => dialog.accept());
+      const storedState = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)), STATE_KEY);
+
+      // Given a tournament saved (Old Cup), and another in progress, unsaved, with a score (Live Cup),
+      await page.goto('/');
+      await startTheTournament(page, 'Old Cup');
+      await page.click('#saveTournamentBtn');
+      await startANewTournament(page, SAVE_AND_START_NEW);
+      await startTheTournament(page, 'Live Cup');
+      await recordAScore(page, 0, 15, 9);
+      // on its round 2, with the settings open, Old Cup chosen to load,
+      await page.getByRole('button', { name: 'NEXT ROUND', exact: true }).click();
+      await expect(page.locator('.round-header .left')).toHaveText('Round 2');
+      await page.click('#toggleSettingsBtn');
+      await expect(page.locator('#loadTournamentBtn')).toBeVisible();
+      await expect(page.locator('#savedTournamentSelect option:checked')).toContainText('Old Cup');
+      // and PREVIOUS ROUND at the top of the screen, the round's heading just above it, off screen,
+      // (scrolled to a whole pixel: a fractional offset reads 1px apart across
+      // a re-render on WebKit, with nothing moved)
+      const start = await page.evaluate(() => {
+        const step = document.querySelector('[data-round-step="previous"]');
+        window.scrollTo(0, Math.round(window.scrollY + step.getBoundingClientRect().top - 5));
+        const box = step.getBoundingClientRect();
+        return {
+          scrollY: window.scrollY,
+          stepTop: box.top,
+          headingBottom: document.querySelector('.round-header .left').getBoundingClientRect().bottom,
+          tap: { x: box.left + box.width / 2, y: box.top + box.height / 2 },
+        };
+      });
+      expect(start.stepTop, 'the step is at the top of the screen').toBeGreaterThanOrEqual(1);
+      expect(start.stepTop, 'the step is at the top of the screen').toBeLessThanOrEqual(9);
+      expect(start.headingBottom, 'the heading is off screen').toBeLessThanOrEqual(0);
+
+      // When the Organizer taps PREVIOUS ROUND,
+      await page.touchscreen.tap(start.tap.x, start.tap.y);
+      await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+      // (where the tap focused the step, focus is now on the heading, off screen;
+      // WebKit's tap focuses no button, so there nothing moves focus at all)
+      if (browserName !== 'webkit') await expect(page.locator('.round-header .left')).toBeFocused();
+      // Then the page has not moved, and a second tap there reaches no setting.
+      const between = await page.evaluate(({ x, y }) => {
+        const hit = document.elementFromPoint(x, y);
+        return {
+          scrollY: window.scrollY,
+          reached: hit ? (hit.closest('button, select, input')?.textContent || hit.id || hit.className || hit.tagName) : null,
+          inSettings: !!hit?.closest('#settingsContainer'),
+        };
+      }, start.tap);
+      // (2px of rounding allowed; the move this guards against is 179px)
+      expect.soft(Math.abs(between.scrollY - start.scrollY), 'the page moved by ' + (start.scrollY - between.scrollY) + 'px').toBeLessThanOrEqual(2);
+      expect.soft(between.inSettings, `the second tap reaches ${between.reached}`).toBe(false);
+
+      // When the second tap of the double tap lands,
+      await page.touchscreen.tap(start.tap.x, start.tap.y);
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
+      // Then Live Cup is still the tournament in progress, its score kept.
+      await expect(page.locator('#tournamentTitle')).toHaveText('Live Cup');
+      const state = await storedState();
+      expect(state.tournamentName).toBe('Live Cup');
+      expect(state.schedule.rounds[0].matches[0].result).toEqual({ left: '15', right: '9' });
+    });
+  });
+
   test.describe('at 480x844', () => {
     test.use({ viewport: { width: 480, height: PHONE.height } });
 
@@ -583,4 +842,69 @@ test.describe('Phone layout', () => {
       });
     }
   }
+
+  // The GENERATE slot is set from the format of every round shown, so a Load
+  // that switches format while the header is kept (AB#111) changes it: there in
+  // a Mexicano tournament (a row of its own, 44px tall, empty before the latest
+  // round), gone entirely in an Americano one (no empty row left behind).
+  for (const width of [390, 1280]) {
+    test.describe(`at ${width}x844`, () => {
+    test.use({ viewport: { width, height: PHONE.height } });
+
+    // @verifies REQ-9
+    test('R-ROUND-NAV: a load that switches the format keeps the header and sets the Generate slot to the format', async ({ page }) => {
+      page.on('dialog', (dialog) => dialog.accept());
+      const slot = () => page.evaluate(() => {
+        const el = document.querySelector('.round-header .generate-slot');
+        const r = el.getBoundingClientRect();
+        return {
+          hidden: el.hidden,
+          height: r.height,
+          generate: !!el.querySelector('#generateNextRoundBtn'),
+          sameHeader: document.querySelector('.round-header') === window.__headerAtStart,
+        };
+      });
+      const load = async (name) => {
+        if (!(await page.locator('#savedTournamentSelect').isVisible())) await page.click('#toggleSettingsBtn');
+        const value = await page.evaluate((n) =>
+          [...document.querySelectorAll('#savedTournamentSelect option')].find((o) => o.textContent.includes(n)).value, name);
+        await page.selectOption('#savedTournamentSelect', value);
+        await page.click('#loadTournamentBtn');
+        await expect(page.locator('#tournamentTitle')).toHaveText(name);
+      };
+
+      await page.goto('/');
+      await startTheTournament(page, 'Switch Americano');
+      await page.click('#saveTournamentBtn');
+      await startANewTournament(page, SAVE_AND_START_NEW);
+      await chooseTheTournament(page, { format: 'mexicano', players: 12, courts: 3 });
+      await startTheTournament(page, 'Switch Mexicano');
+      await page.click('#saveTournamentBtn');
+      await page.evaluate(() => { window.__headerAtStart = document.querySelector('.round-header'); });
+
+      const mexicano = await slot();
+      expect(mexicano.hidden).toBe(false);
+      expect(mexicano.generate).toBe(true);
+
+      // Mexicano on screen, load the Americano one.
+      await load('Switch Americano');
+      await expect(page.locator('#formatSelect')).toHaveValue('americano');
+      const americano = await slot();
+      expect(americano.sameHeader, 'the load kept the header').toBe(true);
+      expect(americano.hidden, 'the Generate slot is gone in Americano').toBe(true);
+      expect(americano.height, 'and leaves no empty row').toBe(0);
+      expect(americano.generate).toBe(false);
+
+      // And back: the slot returns with the Generate button, a full-size tap target.
+      await load('Switch Mexicano');
+      const back = await slot();
+      expect(back.sameHeader, 'the load kept the header').toBe(true);
+      expect(back.hidden).toBe(false);
+      // a phone's tap target is 44px (the desktop's control is smaller)
+      expect(back.height).toBeGreaterThanOrEqual(width < 500 ? 44 : 1);
+      expect(back.generate).toBe(true);
+    });
+  });
+  }
+
 });

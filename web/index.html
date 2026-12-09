@@ -209,6 +209,7 @@
 
   <!-- Tournament container: displays one round at a time -->
   <!-- DEFERRED: AB#167 (end-entry-header-only, append-only-growth-model) -->
+  <!-- DEFERRED: AB#170 (generate-wrap-grows-slot, landscape-tap-targets-silent) -->
   <div id="tournamentContainer" class="schedule-container" inert data-inert-until-restored></div>
 
   <!-- Mexicano: announces the next round's state (see announceNextRoundState).
@@ -2240,10 +2241,20 @@
       headerLeft.setAttribute("aria-level", "2");
       headerLeft.tabIndex = -1;
 
-      // Center part: Navigation buttons. The round steps are made once, here,
-      // and put in place for each round shown (see displayRound).
+      // Center part: the round's controls, each in a slot of its own that is
+      // there in every round (AB#140): PREVIOUS ROUND, NEXT ROUND, then, in
+      // Mexicano, Generate. A control the round shown has no use for leaves its
+      // slot empty, so no other control takes its place: a second tap where it
+      // was reaches no other control. The round steps are made once, here, and
+      // put in their slots for each round shown (see displayRound).
       const headerCenter = document.createElement("div");
       headerCenter.className = "center";
+      const previousSlot = document.createElement("div");
+      const nextSlot = document.createElement("div");
+      const generateSlot = document.createElement("div");
+      previousSlot.className = nextSlot.className = "round-control-slot";
+      generateSlot.className = "round-control-slot generate-slot";
+      headerCenter.append(previousSlot, nextSlot, generateSlot);
       const prevBtn = document.createElement("button");
       prevBtn.innerHTML = "PREVIOUS ROUND"; // left arrow
       prevBtn.dataset.roundStep = "previous";
@@ -2276,7 +2287,8 @@
       // kept across re-renders.
       roundHeader.addEventListener("click", endScoreEntryInProgress, true);
 
-      // Assemble the round header.
+      // Assemble the round header, in the order it is shown at every width:
+      // the title, the round's controls, then Save and New Tournament.
       roundHeader.appendChild(headerLeft);
       roundHeader.appendChild(headerCenter);
       roundHeader.appendChild(headerRight);
@@ -2284,24 +2296,21 @@
 
       roundHeaderView = {
         roundDiv: roundDiv, header: roundHeader, title: headerLeft, center: headerCenter,
-        previous: prevBtn, next: nextBtn
+        previous: prevBtn, next: nextBtn,
+        previousSlot: previousSlot, nextSlot: nextSlot, generateSlot: generateSlot
       };
       return roundDiv;
     }
 
-    // Put a round step of the header in place (shown), or take it out. In
-    // place, the steps come first in the center, PREVIOUS ROUND before NEXT
-    // ROUND. A step in place already is left untouched, focus on it included.
-    function placeRoundStep(step, shown) {
-      const center = roundHeaderView.center;
+    // Put a round step of the header in its slot (shown), or take it out,
+    // leaving the slot empty. A step in its slot already is left untouched,
+    // focus on it included.
+    function placeRoundStep(step, slot, shown) {
       if (!shown) {
         if (step.parentNode) step.remove();
         return;
       }
-      if (step.parentNode === center) return;
-      const previous = roundHeaderView.previous;
-      const before = step !== previous && previous.parentNode === center ? previous.nextSibling : center.firstChild;
-      center.insertBefore(step, before);
+      if (step.parentNode !== slot) slot.appendChild(step);
     }
 
     // Show the round at roundIndex. Once a round is shown its header stays on
@@ -2329,10 +2338,13 @@
 
       // A round step the round has no use for is gone (no PREVIOUS on the first
       // round, no NEXT on the last), and back, the same element, where it has.
-      placeRoundStep(roundHeaderView.previous, roundIndex > 0);
-      placeRoundStep(roundHeaderView.next, roundIndex < currentSchedule.rounds.length - 1);
+      placeRoundStep(roundHeaderView.previous, roundHeaderView.previousSlot, roundIndex > 0);
+      placeRoundStep(roundHeaderView.next, roundHeaderView.nextSlot, roundIndex < currentSchedule.rounds.length - 1);
       // Mexicano: the latest round offers the next one, generated from the
-      // standings; after the round steps, and only on that round.
+      // standings; in its own slot, after the round steps, and only on that
+      // round. The slot is there in every round of a Mexicano tournament, and in
+      // none of an Americano one (a header kept across a load may change format).
+      roundHeaderView.generateSlot.hidden = tournamentFormat !== "mexicano";
       const latestMexicanoRound = tournamentFormat === "mexicano" && roundIndex === currentSchedule.rounds.length - 1;
       const shownGenerateBtn = roundHeaderView.center.querySelector("#generateNextRoundBtn");
       if (latestMexicanoRound && !shownGenerateBtn) {
@@ -2341,7 +2353,7 @@
         generateBtn.textContent = "GENERATE NEXT ROUND";
         generateBtn.setAttribute("aria-describedby", "nextRoundStatus");
         generateBtn.addEventListener("click", requestNextRound);
-        roundHeaderView.center.appendChild(generateBtn);
+        roundHeaderView.generateSlot.appendChild(generateBtn);
       } else if (!latestMexicanoRound && shownGenerateBtn) {
         shownGenerateBtn.remove();
       }
@@ -2367,16 +2379,12 @@
       }
 
       // --- Round Body: Two Columns ---
+      // In the order they are shown (AB#140): the courts, then the scoreboard
+      // (to their right; on a phone, below them).
       const roundBody = document.createElement("div");
       roundBody.className = "round-body";
 
-      // Left Column: Scoreboard container.
-      const scoreboardContainer = document.createElement("div");
-      scoreboardContainer.className = "scoreboard-container";
-      scoreboardContainer.id = "scoreboard-round-" + round.roundNumber;
-      roundBody.appendChild(scoreboardContainer);
-
-      // Right Column: Matches container.
+      // Left Column: Matches container.
       const matchesColumn = document.createElement("div");
       matchesColumn.className = "matches-column";
       const restingStrip = createRestingStrip(round);
@@ -2389,6 +2397,12 @@
       });
       matchesColumn.appendChild(matchesContainer);
       roundBody.appendChild(matchesColumn);
+
+      // Right Column: Scoreboard container.
+      const scoreboardContainer = document.createElement("div");
+      scoreboardContainer.className = "scoreboard-container";
+      scoreboardContainer.id = "scoreboard-round-" + round.roundNumber;
+      roundBody.appendChild(scoreboardContainer);
 
       roundDiv.appendChild(roundBody);
 
@@ -2721,14 +2735,21 @@
     }
 
     // Focus the shown round's heading, found by its round number. Nothing when
-    // no round is shown.
+    // no round is shown. Without scrolling (AB#140, S1): this follows a tap or
+    // click on a round step or on Confirm, and a page scrolled to bring the
+    // heading into view moves under the finger, so the second tap of a double
+    // tap lands on what was above the control tapped (with the settings open,
+    // Load Tournament, which replaces the tournament in progress unasked). Nor
+    // scrolled to its nearest edge afterwards: the heading is off screen exactly
+    // when the step tapped is at the top of the screen, so that scroll moves the
+    // page too.
     function focusRoundHeading() {
       const round = currentSchedule?.rounds?.[currentRoundIndex];
       if (!round) return;
       const roundNumber = String(round.roundNumber);
       const heading = document.querySelector(
         '#tournamentContainer .round[data-round="' + CSS.escape(roundNumber) + '"] .round-header .left');
-      if (heading) heading.focus();
+      if (heading) heading.focus({ preventScroll: true });
     }
 
     // Step to another round by its PREVIOUS or NEXT `button`. The round header
