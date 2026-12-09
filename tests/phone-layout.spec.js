@@ -4,7 +4,8 @@
 // phone widths (320-390 CSS pixels) no view is wider than the screen: every
 // court's score inputs are on screen, uncovered, inside their court (reachable
 // by vertical scrolling alone) and the page never scrolls sideways. The
-// R-SCORE-ENTRY tests record a score there.
+// R-SCORE-ENTRY tests record a score there. AB#107: the round header on a
+// phone held sideways (844x390) and on a tablet (650-900px wide).
 const { test, expect } = require('@playwright/test');
 const { STATE_KEY } = require('./storage-keys');
 const { SAVE_AND_START_NEW, startANewTournament } = require('./new-tournament');
@@ -12,6 +13,16 @@ const { SAVE_AND_START_NEW, startANewTournament } = require('./new-tournament');
 const PHONE = { width: 390, height: 844 };
 const PHONE_WIDTHS = [320, 390];
 const DESKTOP = { width: 1280, height: 720 };
+// A phone held sideways, and a tablet held upright (AB#107).
+const SIDEWAYS = { width: 844, height: 390 };
+const TABLET = { width: 768, height: 1024 };
+// The screens the round header's control properties (AB#140) are checked on:
+// phones (upright), a phone held sideways, a tablet, and a desktop.
+const PHONES_UPRIGHT = PHONE_WIDTHS.map((width) => ({ width, height: PHONE.height, name: `${width}px-wide` }));
+const SIDEWAYS_AND_TABLET = [
+  { ...SIDEWAYS, name: '844x390 (a phone held sideways)' },
+  { ...TABLET, name: '768x1024 (a tablet)' },
+];
 
 // The width of the layout viewport, a classic scrollbar excluded.
 const layoutWidth = (page) => page.evaluate(() => document.documentElement.clientWidth);
@@ -577,14 +588,14 @@ test.describe('Phone layout', () => {
     await check('Mexicano round 1');
   }
 
-  for (const width of PHONE_WIDTHS) {
-    test.describe(`at ${width}x844`, () => {
-      test.use({ viewport: { width, height: PHONE.height } });
+  for (const { width, height, name } of [...PHONES_UPRIGHT, ...SIDEWAYS_AND_TABLET]) {
+    test.describe(`at ${width}x${height}`, () => {
+      test.use({ viewport: { width, height } });
 
       // A finger needs a target of 44 CSS pixels (WCAG 2.5.5): PREVIOUS ROUND,
       // NEXT ROUND, GENERATE NEXT ROUND, Save and New Tournament are all one.
       // @verifies REQ-10
-      test(`R-SCORE-ENTRY: on a ${width}px-wide screen, every round-header control is at least 44px tall and wide`, async ({ page }) => {
+      test(`R-SCORE-ENTRY: on a ${name} screen, every round-header control is at least 44px tall and wide`, async ({ page }) => {
         await everyHeaderControl(page, async (where) => {
           const controls = await headerControls(page);
           expect(controls.length, where).toBeGreaterThan(2);
@@ -597,15 +608,16 @@ test.describe('Phone layout', () => {
     });
   }
 
-  for (const width of [320, 390, 1280]) {
-    test.describe(`at ${width}x844`, () => {
-      test.use({ viewport: { width, height: PHONE.height } });
+  for (const { width, height, name } of [
+    ...PHONES_UPRIGHT, { width: 1280, height: PHONE.height, name: '1280px-wide' }, ...SIDEWAYS_AND_TABLET]) {
+    test.describe(`at ${width}x${height}`, () => {
+      test.use({ viewport: { width, height } });
 
       // What is read first is what is shown first (WCAG 1.3.2, 2.4.3): the
       // round header's controls, in the page, in the order they are shown, and
       // the round's courts before its scoreboard, as they are shown.
       // @verifies REQ-10
-      test(`R-SCORE-ENTRY: on a ${width}px-wide screen, the round is in the page in the order it is shown`, async ({ page }) => {
+      test(`R-SCORE-ENTRY: on a ${name} screen, the round is in the page in the order it is shown`, async ({ page }) => {
         await everyHeaderControl(page, async (where) => {
           const controls = await headerControls(page);
           for (let i = 1; i < controls.length; i++) {
@@ -628,7 +640,7 @@ test.describe('Phone layout', () => {
       });
 
       // @verifies REQ-9
-      test(`R-ROUND-NAV: on a ${width}px-wide screen, Tab goes through the round header's controls in the order they are shown`, async ({ page, browserName }) => {
+      test(`R-ROUND-NAV: on a ${name} screen, Tab goes through the round header's controls in the order they are shown`, async ({ page, browserName }) => {
         // macOS WebKit's Tab skips buttons (a platform default: Full Keyboard Access is off).
         test.skip(browserName === 'webkit' && process.platform === 'darwin',
           'AB#131 permanent skip (operator, 2026-10-31): macOS WebKit Tab does not reach buttons unless Full Keyboard Access is on (Option+Tab does); CI Linux WebKit runs this spec');
@@ -654,7 +666,7 @@ test.describe('Phone layout', () => {
       // never on another control (New Tournament's offer can discard the
       // tournament; GENERATE NEXT ROUND locks the round's scores).
       // @verifies REQ-9
-      test(`R-ROUND-NAV: on a ${width}px-wide screen, a round step moves no header control, and a second tap reaches no other control`, async ({ page }) => {
+      test(`R-ROUND-NAV: on a ${name} screen, a round step moves no header control, and a second tap reaches no other control`, async ({ page }) => {
         const seen = new Map(); // label -> its box on the page when first shown
         async function expectEveryControlInItsPlace(where) {
           const scroll = await page.evaluate(() => [window.scrollX, window.scrollY]);
@@ -786,6 +798,93 @@ test.describe('Phone layout', () => {
       expect(state.schedule.rounds[0].matches[0].result).toEqual({ left: '15', right: '9' });
     });
   });
+
+  // --- A phone held sideways, and a tablet (AB#107) ---
+
+  // A phone held sideways is wide but short: the page's header and the round's
+  // header together take at most half its height, so the first court's score
+  // inputs are on screen as the round opens, in Americano and in Mexicano (whose
+  // status line is above the courts too).
+  test.describe('at 844x390, a phone held sideways', () => {
+    test.use({ viewport: SIDEWAYS });
+
+    // @verifies REQ-10
+    test('R-SCORE-ENTRY: on a phone held sideways (844x390), the headers take at most half the screen and the first court\'s score inputs are on it', async ({ page }) => {
+      const onScreen = () => page.evaluate(() => {
+        window.scrollTo(0, 0);
+        const box = (el) => el.getBoundingClientRect();
+        return {
+          screen: window.innerHeight,
+          pageHeader: box(document.querySelector('#header')).height,
+          roundHeader: box(document.querySelector('.round-header')).height,
+          inputs: [...document.querySelectorAll('.matches-container .match:first-child .result-overlay-container input')]
+            .map((input) => ({ top: box(input).top, bottom: box(input).bottom })),
+        };
+      });
+      async function expectTheFirstCourtsScoreEntryOnScreen(where) {
+        const seen = await onScreen();
+        expect(seen.pageHeader + seen.roundHeader, `the page and round headers (${where})`)
+          .toBeLessThanOrEqual(seen.screen / 2);
+        expect(seen.inputs, where).toHaveLength(2);
+        for (const { top, bottom } of seen.inputs) {
+          expect(top, `a score input's top (${where})`).toBeGreaterThanOrEqual(0);
+          expect(bottom, `a score input's bottom (${where})`).toBeLessThanOrEqual(seen.screen);
+        }
+      }
+
+      await page.goto('/');
+      await startTheTournament(page, 'Sideways Cup');
+      await expectTheFirstCourtsScoreEntryOnScreen('Americano round 1');
+      page.on('dialog', (dialog) => dialog.accept());
+      await startANewTournament(page, SAVE_AND_START_NEW);
+      await chooseTheTournament(page, { format: 'mexicano', players: 12, courts: 3 });
+      await startTheTournament(page, 'Sideways Cup Mexicano');
+      await expect(page.locator('#nextRoundStatus')).not.toBeEmpty();
+      await expectTheFirstCourtsScoreEntryOnScreen('Mexicano round 1');
+    });
+  });
+
+  // Between the phone and the desktop layouts (601-900px wide), and on a phone
+  // held sideways, as on a phone: every round-header control's label is on one
+  // line, the controls are at least 8px apart (the header's smallest gap), and
+  // every control slot is as tall as the others, empty or not. 650px wide is
+  // where GENERATE NEXT ROUND wrapped to two lines (AB#170, W1).
+  for (const { width, height, name } of [{ width: 650, height: 900, name: '650px-wide' }, ...SIDEWAYS_AND_TABLET]) {
+    test.describe(`at ${width}x${height}`, () => {
+      test.use({ viewport: { width, height } });
+
+      // @verifies REQ-10
+      test(`R-SCORE-ENTRY: on a ${name} screen, every round-header control's label is on one line, the controls 8px apart, and the control slots of one height`, async ({ page }) => {
+        await everyHeaderControl(page, async (where) => {
+          const header = await page.evaluate(() => {
+            const lines = (el) => {
+              const range = document.createRange();
+              range.selectNodeContents(el);
+              return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+            };
+            return {
+              controls: [...document.querySelectorAll('.round-header button')].map((button) => {
+                const r = button.getBoundingClientRect();
+                return { label: button.textContent, lines: lines(button), left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+              }),
+              slots: [...document.querySelectorAll('.round-header .round-control-slot')]
+                .filter((slot) => !slot.hidden).map((slot) => Math.round(slot.getBoundingClientRect().height)),
+            };
+          });
+          expect(header.controls.length, where).toBeGreaterThan(2);
+          for (const { label, lines } of header.controls) expect(lines, `${label} (${where})`).toBe(1);
+          for (const [i, a] of header.controls.entries()) {
+            for (const b of header.controls.slice(i + 1)) {
+              // The distance between the two boxes, along the axis they are apart on.
+              const apart = Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom);
+              expect(apart, `${a.label} and ${b.label} (${where})`).toBeGreaterThanOrEqual(8);
+            }
+          }
+          expect(new Set(header.slots).size, `the control slots' heights ${header.slots} (${where})`).toBe(1);
+        });
+      });
+    });
+  }
 
   test.describe('at 480x844', () => {
     test.use({ viewport: { width: 480, height: PHONE.height } });

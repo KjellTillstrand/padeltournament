@@ -252,9 +252,15 @@ body {
     grid-column: 1 / -1;
 }
 
+/* Save and New Tournament, at the right end, side by side where they fit and
+   one above the other where not, with space between them on every side. */
 .round-header .right {
     flex: 1;
-    text-align: right;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: flex-start;
+    gap: 8px 10px;
 }
 .round-header .right button {
     background-color: #007BFF;
@@ -263,10 +269,17 @@ body {
     padding: 5px 10px;
     border-radius: 4px;
     cursor: pointer;
-    margin-left: 10px;
+    margin: 0;
 }
 .round-header .right button:hover {
     background-color: #0056b3;
+}
+
+/* A long unbroken name wraps inside the resting players' strip and the
+   Mexicano status line (which names courts), at every width. */
+.resting-players,
+.round-status {
+    overflow-wrap: anywhere;
 }
 
 /* Round Body: Two Columns, the courts, then the scoreboard (their order in the
@@ -511,13 +524,67 @@ body {
     overflow-wrap: anywhere;
   }
 
+/* The round header on a touch screen (AB#107): phones, tablets up to 900px
+   wide, and any screen 500px tall or less (a phone held sideways is 320-430px
+   tall; a tablet held sideways, about 600px or more). Every header control is
+   a tap target at least 44px tall (WCAG 2.5.5), its label on one line; a
+   control slot is as tall as its control, so an empty slot is as tall as a
+   full one. The
+   controls are in two columns at most: a column is never narrower than half
+   the row (5px, half the gap, less), so PREVIOUS ROUND and NEXT ROUND share the
+   row between them, with or without Generate below them. */
+@media (max-width: 900px), (max-height: 500px) {
+    .round-header .center {
+        grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 11.25em), calc(50% - 5px)), 1fr));
+    }
+    .round-control-slot {
+        min-height: 44px;
+    }
+    .round-header .center button,
+    .round-header .right button {
+        min-height: 44px;
+        white-space: nowrap;
+    }
+}
+
+/* Phones and tablets up to 900px wide: the round header's parts are rows of
+   their own, in the order they are in the page (AB#140): the title, the round's
+   controls, then Save and New Tournament. The controls' slots are the same size
+   in every round (see .round-header .center), so the place of Save and New
+   never depends on the round shown: a tap that went to NEXT ROUND or PREVIOUS
+   ROUND in one round does not land on them in the next. That holds while the
+   page does not scroll between the two taps. When it does, the page moves down
+   under the finger, so a second tap reaches what was above the control tapped:
+   the title row, Tournament Settings, and, with the settings open, Load
+   Tournament and Delete Tournament (Load replaces the tournament in progress
+   unasked); Save and New are below it. The app's own focus would be such a
+   scroll: a step the round shown has no use for goes, and focus a tap left on
+   it goes to the round's heading, which, on a small screen held landscape with
+   the step at the top, is off screen. So that focus never scrolls
+   (focusRoundHeading, AB#140 S1; pinned in tests/phone-layout.spec.js at
+   568x320). The browser's own scroll remains: the round shown is shorter and
+   the page, scrolled near its bottom, has its scroll clamped (the residual
+   accepted on AB#92, 2026-10-22; reasoned, untested: browsers differ in how
+   they clamp and re-anchor a scroll, so no test pins it). */
+@media (max-width: 900px) {
+    .round-header {
+        flex-wrap: wrap;
+        row-gap: 10px;
+    }
+    .round-header .left,
+    .round-header .center,
+    .round-header .right {
+        flex: 1 1 100%;
+    }
+}
+
 /* Phones (AB#92): the setup and round views fit the screen width, so they need
    no sideways scrolling, and every court's score inputs are on screen and
    uncovered. tests/phone-layout.spec.js checks this at 320-430px wide, with
    the long and unbroken names it names; it is not a proof for every content. */
 @media (max-width: 600px) {
-    /* DEFERRED: AB#107 (landscape, banner over focused input, and the
-       desktop score-error layout) */
+    /* DEFERRED: AB#107 (banner over focused input, and the desktop
+       score-error layout) */
     body {
         margin: 10px;
     }
@@ -535,65 +602,26 @@ body {
         font-size: 1.1em;
     }
     /* A select is as wide as its longest option (a saved tournament's name can
-       be long): never wider than the settings panel, its right margin included. */
+       be long): never wider than the settings panel. The format, schedule and
+       points choices wrap whole, with space between them on every side. */
     #settingsContainer select {
         max-width: 100%;
     }
-    #settingsContainer .global-controls select {
-        max-width: calc(100% - 10px); /* its margin-right is 10px */
-    }
-    /* The round header's parts are rows of their own, in the order they are in
-       the page (AB#140): the title, the round's controls, then Save and New
-       Tournament. The controls' slots are the same size in every round (see
-       .round-header .center), so the place of Save and New never depends on the
-       round shown: a tap that went to NEXT ROUND or PREVIOUS ROUND in one round
-       does not land on them in the next. That holds while the page does not
-       scroll between the two taps. When it does, the page moves down under the
-       finger, so a second tap reaches what was above the control tapped: the
-       title row, Tournament Settings, and, with the settings open, Load
-       Tournament and Delete Tournament (Load replaces the tournament in
-       progress unasked); Save and New are below it. The app's own focus would
-       be such a scroll: a step the round shown has no use for goes, and focus
-       a tap left on it goes to the round's heading, which, on a small screen
-       held landscape with the step at the top, is off screen. So that focus
-       never scrolls (focusRoundHeading, AB#140 S1; pinned in
-       tests/phone-layout.spec.js at 568x320). The browser's own scroll
-       remains: the round shown is shorter and the page, scrolled near its
-       bottom, has its scroll clamped (the residual accepted on AB#92,
-       2026-10-22; reasoned, untested: browsers differ in how they clamp and
-       re-anchor a scroll, so no test pins it).
-       Within a row, the buttons wrap whole, with space between them on every
-       side. */
-    .round-header {
-        flex-wrap: wrap;
-        row-gap: 10px;
-    }
-    .round-header .left,
-    .round-header .center,
-    .round-header .right {
-        flex: 1 1 100%;
-    }
-    /* 10.25em holds PREVIOUS ROUND with this padding: side by side from about
-       390px wide. */
-    .round-header .center {
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.25em), 1fr));
-    }
-    .round-header .right {
+    .global-controls {
         display: flex;
         flex-wrap: wrap;
-        justify-content: flex-end;
+        align-items: center;
         gap: 8px 10px;
     }
-    /* Every header control is a tap target at least 44px tall (WCAG 2.5.5);
-       a round control fills its slot. */
-    .round-control-slot {
-        min-height: 44px;
+    .global-controls label,
+    .global-controls select {
+        margin-right: 0;
     }
-    .round-header .center button,
-    .round-header .right button {
-        margin: 0;
-        min-height: 44px;
-        white-space: nowrap;
+    /* 10.25em holds PREVIOUS ROUND with this padding: side by side from about
+       390px wide (two columns at most, as above). A round control fills its
+       slot. */
+    .round-header .center {
+        grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 10.25em), calc(50% - 5px)), 1fr));
     }
     .round-header .center button {
         box-sizing: border-box;
@@ -625,12 +653,9 @@ body {
     .result-overlay-container .error-message {
         flex-basis: 100%;
     }
-    /* Long unbroken names wrap inside their team label, scoreboard cell, the
-       resting players' strip and the Mexicano status line (which names courts). */
+    /* Long unbroken names wrap inside their team label and scoreboard cell. */
     .team,
-    .scoreboard-container td,
-    .resting-players,
-    .round-status {
+    .scoreboard-container td {
         overflow-wrap: anywhere;
     }
     /* A team label grows upwards from the bottom of the court: at most four
@@ -648,5 +673,58 @@ body {
     .court-label,
     .center-line {
         pointer-events: none;
+    }
+}
+
+/* A screen 500px tall or less (a phone held sideways): the page's header is
+   one line, the site's name after the title (below it where the title is too
+   long), so the round's first court is on screen as the round opens. */
+@media (max-height: 500px) {
+    body {
+        margin: 10px;
+    }
+    #header.header-with-logo {
+        gap: 12px;
+        padding: 6px 12px;
+        margin-bottom: 10px;
+    }
+    #siteLogo {
+        height: 36px;
+    }
+    .header-text {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        column-gap: 0.75em;
+    }
+    #tournamentTitle {
+        font-size: 1.5em;
+    }
+    #siteName {
+        font-size: 1em;
+    }
+    #toggleSettingsBtn {
+        margin-bottom: 10px;
+    }
+}
+
+/* Wider than a phone but 500px tall or less (a phone held sideways): the round
+   header is one row, as on a desktop, so it is no taller than its controls:
+   the title, then the round's controls, then Save and New Tournament. The title
+   and Save and New take the width they need, the same in every round ("Round
+   23" fits 5em), and the controls the rest, so no control moves between rounds. */
+@media (min-width: 601px) and (max-height: 500px) {
+    .round-header {
+        flex-wrap: nowrap;
+        column-gap: 10px;
+    }
+    .round-header .left {
+        flex: 0 0 5em;
+    }
+    .round-header .center {
+        flex: 1 1 0;
+    }
+    .round-header .right {
+        flex: 0 0 auto;
     }
 }
