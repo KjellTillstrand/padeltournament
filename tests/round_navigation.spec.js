@@ -127,7 +127,7 @@ test.describe('R-ROUND-NAV: Round navigation', () => {
     // macOS WebKit's Tab skips buttons (a platform default: Full Keyboard Access is off),
     // so this keyboard path runs on Linux WebKit, which CI uses, and not on a Mac.
     test.skip(browserName === 'webkit' && process.platform === 'darwin',
-      'DEFERRED: AB#131: macOS WebKit Tab does not reach buttons');
+      'AB#131 permanent skip (operator, 2026-10-31): macOS WebKit Tab does not reach buttons unless Full Keyboard Access is on (Option+Tab does); CI Linux WebKit runs this spec');
     const organizer = theOrganizer(page);
     const next = theStep(page, 'NEXT ROUND');
 
@@ -169,7 +169,7 @@ test.describe('R-ROUND-NAV: Round navigation', () => {
     // macOS WebKit's Tab skips buttons (a platform default: Full Keyboard Access is off),
     // so this keyboard path runs on Linux WebKit, which CI uses, and not on a Mac.
     test.skip(browserName === 'webkit' && process.platform === 'darwin',
-      'DEFERRED: AB#131: macOS WebKit Tab does not reach buttons');
+      'AB#131 permanent skip (operator, 2026-10-31): macOS WebKit Tab does not reach buttons unless Full Keyboard Access is on (Option+Tab does); CI Linux WebKit runs this spec');
     const organizer = theOrganizer(page);
 
     // Given a tournament in progress at round 3.
