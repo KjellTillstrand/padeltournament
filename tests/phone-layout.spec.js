@@ -947,6 +947,115 @@ test.describe('Phone layout', () => {
     }
   }
 
+  // AB#138: the auto-save warning sticks to the top of the viewport, and a
+  // browser scrolling a focused input into view does not count it as covering
+  // anything: an input under it counts as in view and is not scrolled. So the
+  // last court's score input is placed under the warning (as a scroll may leave
+  // it) and focused, as a tap or the keyboard's next-field key does: it must end
+  // up below the warning and on screen.
+  async function showTheAutoSaveWarningDuringPlay(page) {
+    // A tournament in progress whose state the browser refuses to store,
+    await page.addInitScript((stateKey) => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === stateKey && window.refuseState) throw new DOMException('Storage is full', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+    }, STATE_KEY);
+    await page.goto('/');
+    await chooseTheTournament(page, ROUND_VIEWS[0]);
+    await startTheTournament(page, 'Warning Cup');
+    await page.evaluate(() => { window.refuseState = true; });
+    // so that recording a score shows the warning.
+    await recordAScore(page, 0, 15, 9);
+    const warning = page.locator('#autoSaveWarning');
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText('not being saved');
+  }
+
+  for (const width of PHONE_WIDTHS) {
+    test.describe(`at ${width}x844, with the auto-save warning shown`, () => {
+      test.use({ viewport: { width, height: PHONE.height } });
+
+      test(`R-SCORE-ENTRY: on a ${width}px-wide screen, a score input focused under the auto-save warning is scrolled clear of it`, async ({ page }) => {
+        // Given the auto-save warning shown during play,
+        await showTheAutoSaveWarningDuringPlay(page);
+
+        const lastInput = page.locator('.matches-container .match').last().locator('.result-overlay-left input');
+        const geometry = () => page.evaluate(() => {
+          const inputs = document.querySelectorAll('.matches-container .result-overlay-left input');
+          const input = inputs[inputs.length - 1];
+          const w = document.getElementById('autoSaveWarning').getBoundingClientRect();
+          const r = input.getBoundingClientRect();
+          return {
+            warningTop: w.top, warningBottom: w.bottom,
+            inputTop: r.top, inputBottom: r.bottom,
+            viewportHeight: document.documentElement.clientHeight,
+            focused: document.activeElement === input,
+          };
+        });
+        // when the last court's score input lies under the warning, pinned at the top,
+        await page.evaluate(() => {
+          document.activeElement.blur();
+          const inputs = document.querySelectorAll('.matches-container .result-overlay-left input');
+          window.scrollBy(0, inputs[inputs.length - 1].getBoundingClientRect().top - 40);
+        });
+        const under = await geometry();
+        expect(under.warningTop, 'the warning is pinned at the top').toBe(0);
+        expect(under.inputTop, 'the input starts under the warning').toBeLessThan(under.warningBottom);
+        expect(under.inputTop).toBeGreaterThanOrEqual(0);
+
+        // and the Organizer focuses it,
+        await lastInput.focus();
+
+        // then it is scrolled clear of the warning (WebKit scrolls a moment after
+        // the focus, so the place is polled; without the fix it never moves),
+        await expect.poll(async () => {
+          const g = await geometry();
+          return g.inputTop - g.warningBottom;
+        }, { message: 'how far the focused input starts below the warning' }).toBeGreaterThanOrEqual(0);
+        // fully on screen.
+        const after = await geometry();
+        expect(after.focused).toBe(true);
+        expect(after.warningTop, 'the warning is still pinned at the top').toBe(0);
+        expect(after.inputTop, `the input (top ${after.inputTop}) is below the warning (bottom ${after.warningBottom})`)
+          .toBeGreaterThanOrEqual(after.warningBottom);
+        expect(after.inputBottom).toBeLessThanOrEqual(after.viewportHeight);
+      });
+
+      // The warning's text wraps to a height that depends on the width: the band
+      // kept clear of it follows that height when the width changes (a phone
+      // turned), and is gone once the warning is.
+      test(`on a ${width}px-wide screen, the band kept clear of the auto-save warning follows its height and goes with it`, async ({ page }) => {
+        const band = () => page.evaluate(() => ({
+          padding: getComputedStyle(document.documentElement).scrollPaddingTop,
+          warningHeight: document.getElementById('autoSaveWarning').getBoundingClientRect().height,
+        }));
+        const expectTheBandToCoverTheWarning = () => expect.poll(async () => {
+          const { padding, warningHeight } = await band();
+          return parseFloat(padding) - warningHeight;
+        }, { message: 'the top scroll padding less the warning height' }).toBeGreaterThanOrEqual(0);
+
+        await page.goto('/');
+        expect((await band()).padding, 'no band while the warning is empty').toBe('auto');
+
+        await showTheAutoSaveWarningDuringPlay(page);
+        await expectTheBandToCoverTheWarning();
+        const shown = await band();
+
+        await page.setViewportSize({ width: PHONE_WIDTHS.find((w) => w !== width), height: PHONE.height });
+        await expect.poll(async () => (await band()).warningHeight).not.toBe(shown.warningHeight);
+        await expectTheBandToCoverTheWarning();
+
+        // Once a save works again, the warning and its band are gone.
+        await page.evaluate(() => { window.refuseState = false; });
+        await recordAScore(page, 1, 12, 12);
+        await expect(page.locator('#autoSaveWarning')).toHaveText('');
+        await expect.poll(async () => (await band()).padding).toBe('auto');
+      });
+    });
+  }
+
   // The GENERATE slot is set from the format of every round shown, so a Load
   // that switches format while the header is kept (AB#111) changes it: there in
   // a Mexicano tournament (a row of its own, 44px tall, empty before the latest
