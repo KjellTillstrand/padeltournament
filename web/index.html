@@ -79,6 +79,25 @@
       border-radius: 5px;
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
     }
+    /* A browser scrolling a focused input into view ignores the filled warning
+       over the top of the viewport: an input under it counts as in view and is
+       not scrolled (AB#138). So while it is filled, the page's scroll padding
+       keeps that band clear: the warning's height and bottom margin, measured
+       (see keepFocusClearOfAutoSaveWarning), as its text wraps to a height that
+       depends on the width. Empty, the property is unset: padding auto, as
+       without the warning. */
+    html {
+      scroll-padding-top: var(--auto-save-warning-clearance, auto);
+    }
+    /* Phones: a smaller banner covers less of a small screen (and of what is left
+       of it while the on-screen keyboard is open). */
+    @media (max-width: 600px) {
+      .auto-save-warning:not(:empty) {
+        padding: 6px 10px;
+        font-size: 0.875em;
+        line-height: 1.3;
+      }
+    }
   </style>
   <!-- Multiples of 4: perfect-whist tables (scheduler/whist-generate.js).
        Other counts: rest-round tables (scheduler/engine/sitout-generate.mjs). -->
@@ -490,6 +509,31 @@
       autoSaveFailing = !saved;
       document.getElementById("autoSaveWarning").textContent = saved ? "" : AUTO_SAVE_WARNING;
     }
+
+    // Keep a focused input clear of the auto-save warning (AB#138): while the
+    // warning is filled, the page's top scroll padding (--auto-save-warning-clearance,
+    // see the html rule in the style block) is its height plus its bottom margin,
+    // so a browser scrolling a focused input into view places it below the
+    // warning (WebKit aligns the input's focus ring, 6px outside it: the margin
+    // covers that). Measured when the warning is filled or cleared (a mutation
+    // observer: before any later input event is handled, where a resize observer
+    // waits for the next frame) and when its size changes otherwise (rewrapped
+    // to a new width).
+    function keepFocusClearOfAutoSaveWarning() {
+      const warning = document.getElementById("autoSaveWarning");
+      const root = document.documentElement;
+      const measure = () => {
+        if (warning.textContent === "") {
+          root.style.removeProperty("--auto-save-warning-clearance");
+          return;
+        }
+        const clearance = warning.getBoundingClientRect().height + parseFloat(getComputedStyle(warning).marginBottom);
+        root.style.setProperty("--auto-save-warning-clearance", clearance + "px");
+      };
+      new MutationObserver(measure).observe(warning, { childList: true, characterData: true, subtree: true });
+      if (typeof ResizeObserver === "function") new ResizeObserver(measure).observe(warning);
+    }
+    keepFocusClearOfAutoSaveWarning();
 
     // Store a value as JSON. A failed write (storage full or unavailable, a value
     // that cannot be serialized) is logged and reported as false; it never aborts

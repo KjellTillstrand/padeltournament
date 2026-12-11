@@ -583,8 +583,7 @@ body {
    uncovered. tests/phone-layout.spec.js checks this at 320-430px wide, with
    the long and unbroken names it names; it is not a proof for every content. */
 @media (max-width: 600px) {
-    /* DEFERRED: AB#107 (banner over focused input, and the desktop
-       score-error layout) */
+    /* DEFERRED: AB#107 (the desktop score-error layout) */
     body {
         margin: 10px;
     }
