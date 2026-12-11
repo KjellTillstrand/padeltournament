@@ -7,7 +7,10 @@
 // court's score inputs are on screen, uncovered, inside their court (reachable
 // by vertical scrolling alone) and the page never scrolls sideways. The
 // R-SCORE-ENTRY tests record a score there. AB#107: the round header on a
-// phone held sideways (844x390) and on a tablet (650-900px wide).
+// phone held sideways (844x390) and on a tablet (650-900px wide). AB#139: the
+// court layout at every width: a score error, the team labels and the score
+// inputs never overlap, a court name cut short is there in full, and the setup
+// inputs fit their cells.
 const { test, expect } = require('@playwright/test');
 const { STATE_KEY } = require('./storage-keys');
 const { SAVE_AND_START_NEW, startANewTournament } = require('./new-tournament');
@@ -1119,6 +1122,242 @@ test.describe('Phone layout', () => {
       expect(back.generate).toBe(true);
     });
   });
+  }
+
+  // --- The court layout (AB#139) ---
+  // A court keeps its size at every width. A score error takes a row of its own
+  // below the two score inputs, which stay where they were, each in its own
+  // team's half; the team labels take what is left of the court below that row,
+  // so a label, the error and the inputs never overlap, whatever the names.
+
+  // The parts of the court at the index: boxes relative to the court, and the
+  // court's own box on the page.
+  const courtParts = (page, index) => page.locator('.matches-container .court').nth(index).evaluate((court) => {
+    const c = court.getBoundingClientRect();
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left - c.left, y: r.top - c.top, width: r.width, height: r.height };
+    };
+    const line = court.querySelector('.center-line').getBoundingClientRect();
+    return {
+      court: { width: c.width, height: c.height },
+      middle: line.left + line.width / 2 - c.left,
+      left: box(court.querySelector('.result-overlay-left input')),
+      right: box(court.querySelector('.result-overlay-right input')),
+      error: box(court.querySelector('.error-message')),
+      errorText: court.querySelector('.error-message').textContent,
+      teams: [...court.querySelectorAll('.team')].map(box),
+    };
+  });
+  // How many pixels two boxes overlap vertically where they also overlap
+  // sideways (0 where they are apart or only touch).
+  const sharedHeight = (a, b) => {
+    const across = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+    const down = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+    return across > 0 && down > 0 ? Math.round(down * 100) / 100 : 0;
+  };
+  const bottom = (box) => box.y + box.height;
+  // The court's score error is shown, on a row below both inputs, inside the
+  // court, and clear of both team labels.
+  function expectTheErrorOnARowOfItsOwn(parts) {
+    expect(parts.errorText).toMatch(/must be a whole number/);
+    expect(parts.error.height).toBeGreaterThan(0);
+    expect(parts.error.y, 'the error starts below both inputs')
+      .toBeGreaterThanOrEqual(Math.max(bottom(parts.left), bottom(parts.right)));
+    expect(parts.error.x).toBeGreaterThanOrEqual(0);
+    expect(parts.error.x + parts.error.width, 'the error ends inside the court').toBeLessThanOrEqual(parts.court.width);
+    expect(bottom(parts.error), 'the error ends above the court bottom').toBeLessThanOrEqual(parts.court.height);
+    for (const team of parts.teams) {
+      expect(sharedHeight(parts.error, team), 'px the score error and a team label overlap').toBeLessThanOrEqual(0.5);
+    }
+  }
+  // Show a score error on the court at the index: a score above the points total.
+  async function showAScoreError(page, index) {
+    const match = page.locator('.matches-container .match').nth(index);
+    await match.locator('.result-overlay-left input').fill('99');
+    await expect(match.locator('.error-message')).toHaveText(/must be a whole number/);
+  }
+
+  test.describe('at 1280x720, a desktop', () => {
+    test.use({ viewport: DESKTOP });
+
+    test('a score error takes a row of its own below the score inputs, inside the court, and moves neither input', async ({ page }) => {
+      await page.goto('/');
+      await startTheTournament(page, 'Desktop Error Cup');
+      const before = await courtParts(page, 0);
+      await showAScoreError(page, 0);
+      const after = await courtParts(page, 0);
+      // Each input stays in its own team's half, where it was before the error,
+      expect(after.right.x, `the right input (x ${after.right.x}) starts in the right half (from ${after.middle})`)
+        .toBeGreaterThanOrEqual(after.middle);
+      expect(after.left.x + after.left.width).toBeLessThanOrEqual(after.middle);
+      expect(after.left).toEqual(before.left);
+      expect(after.right).toEqual(before.right);
+      // and the court keeps its size.
+      expect(after.court).toEqual(before.court);
+      expectTheErrorOnARowOfItsOwn(after);
+      await expectScoreInputsInsideTheirCourtsAndUncovered(page);
+    });
+  });
+
+  // Long names that wrap on their words, twenty characters each (Start's limit).
+  const LONG_WORD_NAMES = ['Alexandra Montgomery', 'Maximilian Rosenberg', 'Bartholomew Fitzroy', 'Konstantin Lindqvist',
+    'Wilhelmina Hargreave', 'Fredrik Wallenberger', 'Magdalena Wisniewska', 'Christina Andersson'];
+  const NAME_SETS = [
+    { kind: 'the widest unbroken', name: wideName },
+    { kind: 'long multi-word', name: (i) => LONG_WORD_NAMES[i] },
+  ];
+  // The text of every court, its team labels, inputs and errors, scaled up as a
+  // phone's text-size setting does: a proxy for Android's text scaling, which
+  // Playwright cannot set. It scales the font sizes only, not the boxes set in
+  // pixels (the court, the overlay's place), as text scaling does.
+  const scaleTheCourtText = (page, scale) => page.addStyleTag({
+    content: `.court { font-size: ${16 * scale}px !important; }
+      .court .team, .court .court-label { font-size: ${14 * scale}px !important; }`,
+  });
+
+  async function startEightPlayersNamed(page, name, title) {
+    await page.goto('/');
+    await chooseTheTournament(page, { format: 'americano', schedule: '8p7r.js', courts: 2 });
+    for (let i = 0; i < 8; i++) await page.fill(`#playerInput_${i}`, name(i));
+    await startTheTournament(page, title);
+  }
+
+  for (const width of PHONE_WIDTHS) {
+    test.describe(`at ${width}x844`, () => {
+      test.use({ viewport: { width, height: PHONE.height } });
+
+      for (const { kind, name } of NAME_SETS) {
+        test(`a score error and the team labels of ${kind} names never overlap, and neither covers a score input`, async ({ page }) => {
+          await startEightPlayersNamed(page, name, 'Long Names Cup');
+          for (const index of [0, 1]) await showAScoreError(page, index);
+          for (const index of [0, 1]) expectTheErrorOnARowOfItsOwn(await courtParts(page, index));
+          expect(await expectScoreInputsInsideTheirCourtsAndUncovered(page)).toBe(4);
+          await expectNoSidewaysScroll(page);
+        });
+      }
+
+      for (const scale of [1.3, 2]) {
+        test(`with the court text scaled to ${scale * 100}%, the team labels of the widest names cover no score input, nor a score error`, async ({ page }) => {
+          await startEightPlayersNamed(page, wideName, 'Scaled Text Cup');
+          await scaleTheCourtText(page, scale);
+          expect(await expectScoreInputsInsideTheirCourtsAndUncovered(page)).toBe(4);
+          await showAScoreError(page, 0);
+          const parts = await courtParts(page, 0);
+          for (const team of parts.teams) {
+            expect(sharedHeight(parts.error, team), 'px the score error and a team label overlap').toBeLessThanOrEqual(0.5);
+          }
+          expect(await expectScoreInputsInsideTheirCourtsAndUncovered(page)).toBe(4);
+        });
+      }
+    });
+  }
+
+  for (const width of [320, 390, 1280]) {
+    test.describe(`at ${width}x844`, () => {
+      test.use({ viewport: { width, height: PHONE.height } });
+
+      test('a court name cut short on its court is in full in its label\'s title, renamed or not', async ({ page }) => {
+        const longCourt = 'W'.repeat(30); // the court name input's limit, too wide for any court
+        await page.goto('/');
+        await chooseTheTournament(page, { format: 'americano', schedule: '8p7r.js', courts: 2 });
+        await page.fill('#courtNameInput_1', longCourt);
+        await startTheTournament(page, 'Court Title Cup');
+        const labels = () => page.locator('.matches-container .court-label').evaluateAll((all) => all.map((label) => ({
+          text: label.textContent,
+          title: label.getAttribute('title'),
+          cut: label.scrollWidth > label.clientWidth,
+        })));
+        const shown = await labels();
+        expect(shown.find((label) => label.text === longCourt), 'the long name is cut short on its court')
+          .toMatchObject({ cut: true });
+        for (const label of shown) expect(label.title, `the title of ${label.text}`).toBe(label.text);
+
+        // Renamed mid-tournament, the title follows.
+        const renamed = 'M'.repeat(30);
+        await page.click('#toggleSettingsBtn');
+        await page.fill('#courtNameInput_1', renamed);
+        await expect(page.locator('.matches-container .court-label', { hasText: renamed })).toHaveCount(1);
+        for (const label of await labels()) expect(label.title, `the title of ${label.text}`).toBe(label.text);
+      });
+    });
+  }
+
+  for (const width of [320, 390, 768]) {
+    test.describe(`at ${width}x844`, () => {
+      test.use({ viewport: { width, height: PHONE.height } });
+
+      test('every player and court name input of the setup lies inside its cell of the grid', async ({ page }) => {
+        await page.goto('/');
+        await chooseTheTournament(page, { format: 'americano', schedule: '24p23r.js', courts: 6 });
+        const spills = await page.evaluate(() =>
+          [...document.querySelectorAll('.player-names-table, .court-names-table')].flatMap((grid) => {
+            const style = getComputedStyle(grid);
+            const columns = style.gridTemplateColumns.split(' ').map(parseFloat);
+            const gap = parseFloat(style.columnGap);
+            const start = grid.getBoundingClientRect().left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+            return [...grid.querySelectorAll('input')].map((input, i) => {
+              const column = i % columns.length;
+              const cellLeft = start + columns.slice(0, column).reduce((sum, w) => sum + w, 0) + gap * column;
+              const r = input.getBoundingClientRect();
+              return { id: input.id, left: cellLeft - r.left, right: r.right - (cellLeft + columns[column]) };
+            });
+          }));
+        expect(spills).toHaveLength(30);
+        for (const { id, left, right } of spills) {
+          expect(left, `${id}: px it starts before its cell`).toBeLessThanOrEqual(0.5);
+          expect(right, `${id}: px it ends past its cell`).toBeLessThanOrEqual(0.5);
+        }
+      });
+    });
+  }
+
+  // A score error showing or going moves nothing on the page: not the round
+  // header's controls (Save, New Tournament, Generate), not the settings'
+  // (Load, Delete), not a court, a score input or the scoreboard. A repeated tap
+  // lands where the first did.
+  for (const width of [320, 390, 1280]) {
+    test.describe(`at ${width}x844`, () => {
+      test.use({ viewport: { width, height: PHONE.height } });
+
+      const CONTROLS = ['#toggleSettingsBtn', '#loadTournamentBtn', '#deleteTournamentBtn', '#saveTournamentBtn',
+        '#newTournamentBtn', '#generateNextRoundBtn'];
+      const onThePage = (page, selectors) => page.evaluate((list) =>
+        list.flatMap((selector) => [...document.querySelectorAll(selector)].map((el) => {
+          const r = el.getBoundingClientRect();
+          return [selector, ...[r.left + window.scrollX, r.top + window.scrollY, r.width, r.height].map(Math.round)];
+        })), selectors);
+      const EVERYTHING = [...CONTROLS, '.matches-container .court', '.result-overlay-container input', '.scoreboard-container'];
+
+      for (const format of ['americano', 'mexicano']) {
+        test(`in ${format}, a score error showing and going moves no control, court or score input`, async ({ page }) => {
+          await page.goto('/');
+          await chooseTheTournament(page, format === 'mexicano'
+            ? { format, players: 12, courts: 3 }
+            : { format, schedule: '12p11r.js', courts: 3 });
+          for (let i = 0; i < 12; i++) await page.fill(`#playerInput_${i}`, wideName(i));
+          await startTheTournament(page, 'Steady Cup');
+          await page.click('#toggleSettingsBtn');
+          await expect(page.locator('#deleteTournamentBtn')).toBeVisible();
+          const before = await onThePage(page, EVERYTHING);
+          expect(before.filter(([selector]) => CONTROLS.includes(selector)))
+            .toHaveLength(format === 'mexicano' ? 6 : 5);
+
+          await showAScoreError(page, 0);
+          expect(await onThePage(page, EVERYTHING), 'with the error shown').toEqual(before);
+
+          const match = page.locator('.matches-container .match').first();
+          await match.locator('.result-overlay-left input').fill('12');
+          await expect(match.locator('.error-message')).toHaveText('');
+          // In Mexicano the status line above the courts follows the scores
+          // recorded (a court fewer waits for one), so there only the controls
+          // above it are pinned once the error is gone.
+          const pinned = format === 'mexicano' ? CONTROLS : EVERYTHING;
+          expect(await onThePage(page, pinned), 'with the error gone')
+            .toEqual(before.filter(([selector]) => pinned.includes(selector)));
+        });
+      }
+    });
   }
 
 });
