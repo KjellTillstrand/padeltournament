@@ -2,9 +2,11 @@
 // DEFERRED: AB#172 (two-column-cap-unpinned, common-landscape-steps-stack)
 // DEFERRED: AB#173 (banner-fills-over-focused-input, untested-banner-shrink)
 // DEFERRED: AB#174 (error-spill-at-scaled-text, court-name-unreachable-on-phones)
+// DEFERRED: AB#175 (tap-clearance-pin-trimmed, latent-null-hit-vacuity)
 //
 // AB#92: the app on a phone. The page declares a device-width viewport, and at
-// phone widths (320-390 CSS pixels) no view is wider than the screen: every
+// phone widths (320-390 CSS pixels; the round header also at 360, 412 and 430)
+// no view is wider than the screen: every
 // court's score inputs are on screen, uncovered, inside their court (reachable
 // by vertical scrolling alone) and the page never scrolls sideways. The
 // R-SCORE-ENTRY tests record a score there. AB#107: the round header on a
@@ -18,6 +20,14 @@ const { SAVE_AND_START_NEW, startANewTournament } = require('./new-tournament');
 
 const PHONE = { width: 390, height: 844 };
 const PHONE_WIDTHS = [320, 390];
+// The narrowest phone: where text wraps most and a court is smallest. A check
+// that only asks whether something fits (it fits wider if it fits here) runs
+// here alone; 390 runs the checks whose result depends on the layout there (a
+// court of its desktop size, the round header's two columns).
+const NARROWEST = PHONE_WIDTHS[0];
+// The phone widths the round header is checked at (AB#140): the common phones
+// from 320 to 430px wide.
+const HEADER_WIDTHS = [320, 360, 390, 412, 430];
 const DESKTOP = { width: 1280, height: 720 };
 // A phone held sideways, and a tablet held upright (AB#107).
 const SIDEWAYS = { width: 844, height: 390 };
@@ -258,7 +268,7 @@ test.describe('Phone layout', () => {
   });
 
   for (const width of PHONE_WIDTHS) {
-    test.describe(`at ${width}x844`, () => {
+    test.describe(`at ${width}x844, the setup and a round's names and scores`, () => {
       test.use({ viewport: { width, height: PHONE.height } });
 
       for (const format of ['americano', 'mexicano']) {
@@ -309,30 +319,6 @@ test.describe('Phone layout', () => {
         await expectNoSidewaysScroll(page);
       });
 
-      test('the round header keeps every button label on one line, the buttons apart, from round 1 on', async ({ page }) => {
-        // Americano round 2: PREVIOUS ROUND and NEXT ROUND.
-        await page.goto('/');
-        await startTheTournament(page, 'Header Cup');
-        await page.getByRole('button', { name: 'NEXT ROUND', exact: true }).click();
-        await expect(page.locator('.round-header .left')).toHaveText('Round 2');
-        await expectRoundHeaderButtonsOnOneLineAndApart(page);
-        await expectAllWithinTheScreenWidth(page, '.round-header, .round-header button');
-
-        // Mexicano round 1 (GENERATE NEXT ROUND) and round 2 (PREVIOUS ROUND too).
-        page.on('dialog', (dialog) => dialog.accept());
-        await startANewTournament(page, SAVE_AND_START_NEW);
-        await chooseTheTournament(page, { format: 'mexicano', players: 12, courts: 3 });
-        await startTheTournament(page, 'Header Cup Mexicano');
-        await expectRoundHeaderButtonsOnOneLineAndApart(page);
-        const matches = page.locator('.matches-container .match');
-        for (let i = 0; i < 3; i++) await matches.nth(i).locator('.result-overlay-left input').fill('12');
-        await generateTheNextRound(page);
-        await expect(page.locator('.round-header .left')).toHaveText('Round 2');
-        await expect(page.getByRole('button', { name: 'PREVIOUS ROUND', exact: true })).toBeVisible();
-        await expectRoundHeaderButtonsOnOneLineAndApart(page);
-        await expectAllWithinTheScreenWidth(page, '.round-header, .round-header button');
-      });
-
       test('team labels of the widest names never cover the score inputs, as started or restored', async ({ page, context }) => {
         await page.goto('/');
         await chooseTheTournament(page, { format: 'americano', schedule: '8p7r.js', courts: 2 });
@@ -343,8 +329,19 @@ test.describe('Phone layout', () => {
         expect(await expectScoreInputsInsideTheirCourtsAndUncovered(page)).toBe(4);
 
         // A stored state may hold names of up to 30 characters (the inputs' limit).
-        let state = await page.evaluate((key) => localStorage.getItem(key), STATE_KEY);
-        for (let i = 0; i < 8; i++) state = state.split(wideName(i)).join(wideName(i) + (i % 2 ? 'M' : 'W').repeat(10));
+        // Widen every player in the stored schedule: the players, and the teams
+        // of every match.
+        const stored = JSON.parse(await page.evaluate((key) => localStorage.getItem(key), STATE_KEY));
+        const widened = (name) => {
+          const i = Array.from({ length: 8 }, (_, n) => wideName(n)).indexOf(name);
+          expect(i, `${name} is one of the started names`).toBeGreaterThanOrEqual(0);
+          return name + (i % 2 ? 'M' : 'W').repeat(10);
+        };
+        stored.schedule.players = stored.schedule.players.map(widened);
+        for (const round of stored.schedule.rounds) {
+          for (const match of round.matches) match.teams = match.teams.map((team) => team.map(widened));
+        }
+        const state = JSON.stringify(stored);
         await page.close();
         const restored = await context.newPage();
         await restored.addInitScript(({ key, json }) => {
@@ -400,98 +397,104 @@ test.describe('Phone layout', () => {
         await expectScoreInputsInsideTheirCourtsAndUncovered(page);
         await expect(await pointsOf(page, wideName(0))).toHaveText('0');
       });
-
-      test('the resting players strip wraps a long unbroken name', async ({ page }) => {
-        // Nine players of the widest 20-character names: whoever rests has one.
-        const names = Array.from({ length: 9 }, (_, i) => 'W'.repeat(19) + String.fromCharCode(65 + i));
-        await page.goto('/');
-        await chooseTheTournament(page, { format: 'americano', schedule: '9p9r.js', courts: 2 });
-        for (const [i, name] of names.entries()) await page.fill(`#playerInput_${i}`, name);
-        await startTheTournament(page, 'Resting Cup');
-        const strip = page.locator('.resting-players');
-        await expect(strip).toContainText(/W{19}[A-I]/);
-        await expectNoSidewaysScroll(page);
-        await expectAllWithinTheScreenWidth(page, '.resting-players');
-        expect(await strip.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-      });
-
-      test('the Mexicano status line wraps a long unbroken court name', async ({ page }) => {
-        const longCourt = 'W'.repeat(30); // the court name input's limit
-        await page.goto('/');
-        await chooseTheTournament(page, { format: 'mexicano', players: 12, courts: 3 });
-        await page.fill('#courtNameInput_1', longCourt);
-        await startTheTournament(page, 'Status Cup');
-        await expect(page.locator('#nextRoundStatus')).toContainText(longCourt);
-        await expectNoSidewaysScroll(page);
-        await expectAllWithinTheScreenWidth(page, '#nextRoundStatus');
-        expect(await page.locator('#nextRoundStatus').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-      });
-
-      test('the Mexicano generate confirmation of six courts and the widest names fits the screen width', async ({ page }) => {
-        const longCourt = 'W'.repeat(30); // the court name input's limit
-        await page.goto('/');
-        await chooseTheTournament(page, { format: 'mexicano', players: 24, courts: 6 });
-        for (let i = 0; i < 24; i++) await page.fill(`#playerInput_${i}`, wideName(i));
-        await page.fill('#courtNameInput_1', longCourt);
-        await startTheTournament(page, 'Confirm Cup');
-        const matches = page.locator('.matches-container .match');
-        for (let i = 0; i < 6; i++) await matches.nth(i).locator('.result-overlay-left input').fill('12');
-        await askForTheNextRound(page);
-        const confirmation = page.locator('#generateConfirmation');
-        await expect(confirmation.locator('li')).toHaveCount(6);
-        await expect(confirmation).toContainText(longCourt);
-        await expect(confirmation).toContainText(wideName(0));
-        await expectNoSidewaysScroll(page);
-        await expectAllWithinTheScreenWidth(page,
-          '#generateConfirmation, #generateConfirmation li, #generateConfirmation li span, #generateConfirmation button');
-        // Nothing in it spills sideways (it scrolls, if at all, only downwards),
-        expect(await confirmation.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-        // and Confirm is reachable on the screen.
-        const confirm = page.getByRole('button', { name: 'Confirm and generate', exact: true });
-        await confirm.scrollIntoViewIfNeeded();
-        await expect(confirm).toBeInViewport();
-        await letTheConfirmGuardPass(page);
-        await confirm.click();
-        await expect(page.locator('.round-header .left')).toHaveText('Round 2');
-      });
-
-      test('a tap on Confirm too soon after the Mexicano generate confirmation opens does not scroll it', async ({ page }) => {
-        await page.goto('/');
-        await chooseTheTournament(page, { format: 'mexicano', players: 24, courts: 6 });
-        for (let i = 0; i < 24; i++) await page.fill(`#playerInput_${i}`, wideName(i));
-        await startTheTournament(page, 'Scroll Cup');
-        const matches = page.locator('.matches-container .match');
-        for (let i = 0; i < 6; i++) await matches.nth(i).locator('.result-overlay-left input').fill('12');
-        // The confirmation opens, is scrolled down to Confirm, and Confirm is
-        // tapped at once: the tap is not taken, and focus goes back to the
-        // heading without scrolling the confirmation back to its top.
-        const seen = await page.evaluate(() => {
-          document.getElementById('generateNextRoundBtn').click();
-          const dialog = document.getElementById('generateConfirmation');
-          const confirm = document.getElementById('generateConfirmationConfirm');
-          dialog.scrollTop = dialog.scrollHeight;
-          confirm.focus(); // as the press of a tap does
-          const before = dialog.scrollTop;
-          confirm.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
-          return {
-            before,
-            after: dialog.scrollTop,
-            open: dialog.open,
-            headingFocused: document.activeElement.id === 'generateConfirmationTitle',
-          };
-        });
-        expect(seen.before, 'the confirmation scrolls').toBeGreaterThan(0);
-        expect(seen).toEqual({ before: seen.before, after: seen.before, open: true, headingFocused: true });
-        await expect(page.locator('.round-header .left')).toHaveText('Round 1');
-      });
     });
   }
+
+  // Text that wraps and a dialog that scrolls: whether they fit asks for the
+  // narrowest phone only (wider, they have more room), so they run there alone.
+  test.describe(`at ${NARROWEST}x844, text that wraps and a dialog that scrolls`, () => {
+    test.use({ viewport: { width: NARROWEST, height: PHONE.height } });
+
+    test('the resting players strip wraps a long unbroken name', async ({ page }) => {
+      // Nine players of the widest 20-character names: whoever rests has one.
+      const names = Array.from({ length: 9 }, (_, i) => wideName(i));
+      await page.goto('/');
+      await chooseTheTournament(page, { format: 'americano', schedule: '9p9r.js', courts: 2 });
+      for (const [i, name] of names.entries()) await page.fill(`#playerInput_${i}`, name);
+      await startTheTournament(page, 'Resting Cup');
+      const strip = page.locator('.resting-players');
+      await expect(strip).toContainText(new RegExp(names.join('|')));
+      await expectNoSidewaysScroll(page);
+      await expectAllWithinTheScreenWidth(page, '.resting-players');
+      expect(await strip.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    });
+
+    test('the Mexicano status line wraps a long unbroken court name', async ({ page }) => {
+      const longCourt = 'W'.repeat(30); // the court name input's limit
+      await page.goto('/');
+      await chooseTheTournament(page, { format: 'mexicano', players: 12, courts: 3 });
+      await page.fill('#courtNameInput_1', longCourt);
+      await startTheTournament(page, 'Status Cup');
+      await expect(page.locator('#nextRoundStatus')).toContainText(longCourt);
+      await expectNoSidewaysScroll(page);
+      await expectAllWithinTheScreenWidth(page, '#nextRoundStatus');
+      expect(await page.locator('#nextRoundStatus').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    });
+
+    test('the Mexicano generate confirmation of six courts and the widest names fits the screen width', async ({ page }) => {
+      const longCourt = 'W'.repeat(30); // the court name input's limit
+      await page.goto('/');
+      await chooseTheTournament(page, { format: 'mexicano', players: 24, courts: 6 });
+      for (let i = 0; i < 24; i++) await page.fill(`#playerInput_${i}`, wideName(i));
+      await page.fill('#courtNameInput_1', longCourt);
+      await startTheTournament(page, 'Confirm Cup');
+      const matches = page.locator('.matches-container .match');
+      for (let i = 0; i < 6; i++) await matches.nth(i).locator('.result-overlay-left input').fill('12');
+      await askForTheNextRound(page);
+      const confirmation = page.locator('#generateConfirmation');
+      await expect(confirmation.locator('li')).toHaveCount(6);
+      await expect(confirmation).toContainText(longCourt);
+      await expect(confirmation).toContainText(wideName(0));
+      await expectNoSidewaysScroll(page);
+      await expectAllWithinTheScreenWidth(page,
+        '#generateConfirmation, #generateConfirmation li, #generateConfirmation li span, #generateConfirmation button');
+      // Nothing in it spills sideways (it scrolls, if at all, only downwards),
+      expect(await confirmation.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      // and Confirm is reachable on the screen.
+      const confirm = page.getByRole('button', { name: 'Confirm and generate', exact: true });
+      await confirm.scrollIntoViewIfNeeded();
+      await expect(confirm).toBeInViewport();
+      await letTheConfirmGuardPass(page);
+      await confirm.click();
+      await expect(page.locator('.round-header .left')).toHaveText('Round 2');
+    });
+
+    test('a tap on Confirm too soon after the Mexicano generate confirmation opens does not scroll it', async ({ page }) => {
+      await page.goto('/');
+      await chooseTheTournament(page, { format: 'mexicano', players: 24, courts: 6 });
+      for (let i = 0; i < 24; i++) await page.fill(`#playerInput_${i}`, wideName(i));
+      await startTheTournament(page, 'Scroll Cup');
+      const matches = page.locator('.matches-container .match');
+      for (let i = 0; i < 6; i++) await matches.nth(i).locator('.result-overlay-left input').fill('12');
+      // The confirmation opens, is scrolled down to Confirm, and Confirm is
+      // tapped at once: the tap is not taken, and focus goes back to the
+      // heading without scrolling the confirmation back to its top.
+      const seen = await page.evaluate(() => {
+        document.getElementById('generateNextRoundBtn').click();
+        const dialog = document.getElementById('generateConfirmation');
+        const confirm = document.getElementById('generateConfirmationConfirm');
+        dialog.scrollTop = dialog.scrollHeight;
+        confirm.focus(); // as the press of a tap does
+        const before = dialog.scrollTop;
+        confirm.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+        return {
+          before,
+          after: dialog.scrollTop,
+          open: dialog.open,
+          headingFocused: document.activeElement.id === 'generateConfirmationTitle',
+        };
+      });
+      expect(seen.before, 'the confirmation scrolls').toBeGreaterThan(0);
+      expect(seen).toEqual({ before: seen.before, after: seen.before, open: true, headingFocused: true });
+      await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+    });
+  });
 
   // Save and New Tournament stay put from round to round, so a tap that went
   // to NEXT ROUND or PREVIOUS ROUND in one round never lands on them in the
   // next (New Tournament's dialog can discard the tournament).
-  for (const width of [320, 360, 390, 412, 430]) {
-    test.describe(`at ${width}x844`, () => {
+  for (const width of HEADER_WIDTHS) {
+    test.describe(`at ${width}x844, the round header's place from round to round`, () => {
       test.use({ viewport: { width, height: PHONE.height } });
 
       // The page position of Save and New Tournament, and the screen box of a
@@ -503,27 +506,60 @@ test.describe('Phone layout', () => {
         }));
       const intersects = (a, b) =>
         a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+      // A button's box on the page (not the screen), so a scroll or a re-render
+      // between two readings moves neither.
+      const pageBoxOf = (locator) => locator.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.left + window.scrollX, y: r.top + window.scrollY, width: r.width, height: r.height };
+      });
       async function expectSaveAndNewClearOf(page, tapped) {
         for (const id of ['#saveTournamentBtn', '#newTournamentBtn']) {
-          const box = await page.locator(id).boundingBox();
+          const box = await pageBoxOf(page.locator(id));
           expect(intersects(box, tapped), `${id} clear of the button just tapped`).toBe(false);
         }
       }
 
+      test('the round header keeps every button label on one line, the buttons apart, from round 1 on', async ({ page }) => {
+        // Americano round 2: PREVIOUS ROUND and NEXT ROUND.
+        await page.goto('/');
+        await startTheTournament(page, 'Header Cup');
+        await page.getByRole('button', { name: 'NEXT ROUND', exact: true }).click();
+        await expect(page.locator('.round-header .left')).toHaveText('Round 2');
+        await expectRoundHeaderButtonsOnOneLineAndApart(page);
+        await expectAllWithinTheScreenWidth(page, '.round-header, .round-header button');
+
+        // Mexicano round 1 (GENERATE NEXT ROUND) and round 2 (PREVIOUS ROUND too).
+        page.on('dialog', (dialog) => dialog.accept());
+        await startANewTournament(page, SAVE_AND_START_NEW);
+        await chooseTheTournament(page, { format: 'mexicano', players: 12, courts: 3 });
+        await startTheTournament(page, 'Header Cup Mexicano');
+        await expectRoundHeaderButtonsOnOneLineAndApart(page);
+        const matches = page.locator('.matches-container .match');
+        for (let i = 0; i < 3; i++) await matches.nth(i).locator('.result-overlay-left input').fill('12');
+        await generateTheNextRound(page);
+        await expect(page.locator('.round-header .left')).toHaveText('Round 2');
+        await expect(page.getByRole('button', { name: 'PREVIOUS ROUND', exact: true })).toBeVisible();
+        await expectRoundHeaderButtonsOnOneLineAndApart(page);
+        await expectAllWithinTheScreenWidth(page, '.round-header, .round-header button');
+      });
+
       test('Save and New Tournament keep their place in every round, clear of where NEXT and PREVIOUS were', async ({ page }) => {
-        // Americano, 12 players: 11 rounds.
+        // Americano, 12 players: 11 rounds. Every round at the two widths the
+        // header differs at (stacked at 320, side by side at 390); at the others
+        // the first rounds, which already move NEXT and PREVIOUS about.
+        const rounds = PHONE_WIDTHS.includes(width) ? 11 : 3;
         await page.goto('/');
         await startTheTournament(page, 'Tap Cup');
         const roundOne = await saveAndNewOnThePage(page);
-        for (let round = 2; round <= 11; round++) {
+        for (let round = 2; round <= rounds; round++) {
           const next = page.getByRole('button', { name: 'NEXT ROUND', exact: true });
-          const tapped = await next.boundingBox();
+          const tapped = await pageBoxOf(next);
           await next.click();
           await expect(page.locator('.round-header .left')).toHaveText('Round ' + round);
           expect(await saveAndNewOnThePage(page), 'round ' + round).toEqual(roundOne);
           await expectSaveAndNewClearOf(page, tapped);
         }
-        await expect(page.getByRole('button', { name: 'NEXT ROUND', exact: true })).toHaveCount(0);
+        if (rounds === 11) await expect(page.getByRole('button', { name: 'NEXT ROUND', exact: true })).toHaveCount(0);
 
         // Mexicano: back from round 2 to round 1.
         page.on('dialog', (dialog) => dialog.accept());
@@ -536,7 +572,7 @@ test.describe('Phone layout', () => {
         await expect(page.locator('.round-header .left')).toHaveText('Round 2');
         const roundTwo = await saveAndNewOnThePage(page);
         const previous = page.getByRole('button', { name: 'PREVIOUS ROUND', exact: true });
-        const tapped = await previous.boundingBox();
+        const tapped = await pageBoxOf(previous);
         await previous.click();
         await expect(page.locator('.round-header .left')).toHaveText('Round 1');
         expect(await saveAndNewOnThePage(page)).toEqual(roundTwo);
@@ -595,7 +631,7 @@ test.describe('Phone layout', () => {
   }
 
   for (const { width, height, name } of [...PHONES_UPRIGHT, ...SIDEWAYS_AND_TABLET]) {
-    test.describe(`at ${width}x${height}`, () => {
+    test.describe(`at ${width}x${height}, the tap targets of the round header`, () => {
       test.use({ viewport: { width, height } });
 
       // A finger needs a target of 44 CSS pixels (WCAG 2.5.5): PREVIOUS ROUND,
@@ -616,7 +652,7 @@ test.describe('Phone layout', () => {
 
   for (const { width, height, name } of [
     ...PHONES_UPRIGHT, { width: 1280, height: PHONE.height, name: '1280px-wide' }, ...SIDEWAYS_AND_TABLET]) {
-    test.describe(`at ${width}x${height}`, () => {
+    test.describe(`at ${width}x${height}, the round in the order shown`, () => {
       test.use({ viewport: { width, height } });
 
       // What is read first is what is shown first (WCAG 1.3.2, 2.4.3): the
@@ -860,7 +896,7 @@ test.describe('Phone layout', () => {
   // every control slot is as tall as the others, empty or not. 650px wide is
   // where GENERATE NEXT ROUND wrapped to two lines (AB#170, W1).
   for (const { width, height, name } of [{ width: 650, height: 900, name: '650px-wide' }, ...SIDEWAYS_AND_TABLET]) {
-    test.describe(`at ${width}x${height}`, () => {
+    test.describe(`at ${width}x${height}, the round header's labels and slots`, () => {
       test.use({ viewport: { width, height } });
 
       // @verifies REQ-10
@@ -896,26 +932,31 @@ test.describe('Phone layout', () => {
     });
   }
 
-  test.describe('at 480x844', () => {
-    test.use({ viewport: { width: 480, height: PHONE.height } });
+  // A court fills the column up to its desktop size: a 390px phone (the common
+  // phone width) and a 480px screen both have the desktop court; a 320px phone,
+  // too narrow for it, has a narrower one (AB#139).
+  for (const width of [PHONE.width, 480]) {
+    test.describe(`at ${width}x844, the size of a court`, () => {
+      test.use({ viewport: { width, height: PHONE.height } });
 
-    test('a court has its desktop size when the screen allows it', async ({ page }) => {
-      await page.setViewportSize(DESKTOP);
-      await page.goto('/');
-      await startTheTournament(page, 'Court Cup');
-      const size = () => page.locator('.matches-container .court').first().evaluate((court) => ({
-        outer: [court.offsetWidth, court.offsetHeight],
-        inner: [court.clientWidth, court.clientHeight],
-      }));
-      const desktop = await size();
-      await page.setViewportSize({ width: 480, height: PHONE.height });
-      expect(await size()).toEqual(desktop);
+      test(`a court has its desktop size on a ${width}px-wide screen`, async ({ page }) => {
+        await page.setViewportSize(DESKTOP);
+        await page.goto('/');
+        await startTheTournament(page, 'Court Cup');
+        const size = () => page.locator('.matches-container .court').first().evaluate((court) => ({
+          outer: [court.offsetWidth, court.offsetHeight],
+          inner: [court.clientWidth, court.clientHeight],
+        }));
+        const desktop = await size();
+        await page.setViewportSize({ width, height: PHONE.height });
+        expect(await size()).toEqual(desktop);
+      });
     });
-  });
+  }
 
   for (const view of ROUND_VIEWS) {
     for (const width of view.widths) {
-      test.describe(`at ${width}x844`, () => {
+      test.describe(`at ${width}x844, ${view.title}`, () => {
         test.use({ viewport: { width, height: PHONE.height } });
 
         // Scenario: Scores can be recorded on a phone.
@@ -1066,7 +1107,7 @@ test.describe('Phone layout', () => {
   // a Mexicano tournament (a row of its own, 44px tall, empty before the latest
   // round), gone entirely in an Americano one (no empty row left behind).
   for (const width of [390, 1280]) {
-    test.describe(`at ${width}x844`, () => {
+    test.describe(`at ${width}x844, a load that switches the format`, () => {
     test.use({ viewport: { width, height: PHONE.height } });
 
     // @verifies REQ-9
@@ -1225,7 +1266,7 @@ test.describe('Phone layout', () => {
   }
 
   for (const width of PHONE_WIDTHS) {
-    test.describe(`at ${width}x844`, () => {
+    test.describe(`at ${width}x844, a court's labels, score error and inputs`, () => {
       test.use({ viewport: { width, height: PHONE.height } });
 
       for (const { kind, name } of NAME_SETS) {
@@ -1237,6 +1278,32 @@ test.describe('Phone layout', () => {
           await expectNoSidewaysScroll(page);
         });
       }
+
+      // The court's labels and centre line take no tap on a phone: it goes to what
+      // lies beneath, so a long press on a score input is not met by a label, and
+      // elementFromPoint, which skips them, is no check that one covers an input
+      // (the boxes above are).
+      test('the team labels, court label and centre line of a court take no tap', async ({ page }) => {
+        await startEightPlayersNamed(page, wideName, 'Taps Cup');
+        const taken = await page.evaluate(() =>
+          [...document.querySelectorAll('.matches-container .court')].flatMap((court) =>
+            ['.team', '.court-label', '.center-line'].flatMap((selector) =>
+              [...court.querySelectorAll(selector)].map((el) => {
+                const r = el.getBoundingClientRect();
+                const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                return {
+                  what: selector,
+                  pointerEvents: getComputedStyle(el).pointerEvents,
+                  hit: hit === el || el.contains(hit) ? 'itself' : 'what lies beneath',
+                };
+              }))));
+        // two courts: two team labels, a court label and a centre line each
+        expect(taken).toHaveLength(8);
+        for (const { what, pointerEvents, hit } of taken) {
+          expect(pointerEvents, what).toBe('none');
+          expect(hit, `what a tap at the middle of ${what} reaches`).toBe('what lies beneath');
+        }
+      });
 
       for (const scale of [1.3, 2]) {
         test(`with the court text scaled to ${scale * 100}%, the team labels of the widest names cover no score input, nor a score error`, async ({ page }) => {
@@ -1255,7 +1322,7 @@ test.describe('Phone layout', () => {
   }
 
   for (const width of [320, 390, 1280]) {
-    test.describe(`at ${width}x844`, () => {
+    test.describe(`at ${width}x844, a court name cut short`, () => {
       test.use({ viewport: { width, height: PHONE.height } });
 
       test('a court name cut short on its court is in full in its label\'s title, renamed or not', async ({ page }) => {
@@ -1285,7 +1352,7 @@ test.describe('Phone layout', () => {
   }
 
   for (const width of [320, 390, 768]) {
-    test.describe(`at ${width}x844`, () => {
+    test.describe(`at ${width}x844, the setup's name inputs`, () => {
       test.use({ viewport: { width, height: PHONE.height } });
 
       test('every player and court name input of the setup lies inside its cell of the grid', async ({ page }) => {
@@ -1318,7 +1385,7 @@ test.describe('Phone layout', () => {
   // (Load, Delete), not a court, a score input or the scoreboard. A repeated tap
   // lands where the first did.
   for (const width of [320, 390, 1280]) {
-    test.describe(`at ${width}x844`, () => {
+    test.describe(`at ${width}x844, a score error showing and going`, () => {
       test.use({ viewport: { width, height: PHONE.height } });
 
       const CONTROLS = ['#toggleSettingsBtn', '#loadTournamentBtn', '#deleteTournamentBtn', '#saveTournamentBtn',
