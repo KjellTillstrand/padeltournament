@@ -1,5 +1,6 @@
 // tests/mexicano_rounds.spec.js
 // DEFERRED: AB#171 (dead-guard-wait-keyboard, screenplay-kernel-duplicated)
+// DEFERRED: AB#176 (pin-math-max-self-referential, test-wall-clock-window)
 //
 // R-MEXICANO-ROUNDS (AB#59): a Mexicano tournament is played one round at a
 // time. The next round is offered only when the current one is complete,
