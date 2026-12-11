@@ -2011,11 +2011,19 @@
       container.appendChild(table);
     }
 
+    // A court's label shows its name, ellipsized where too long for the court;
+    // its title holds the name in full (AB#139).
+    function setCourtLabel(label, courtNumber) {
+      const name = getCourtName(courtNumber);
+      label.textContent = name;
+      label.title = name;
+    }
+
     // Refresh the labels of the courts currently on screen (names may change mid-tournament).
     function updateCourtLabels() {
       document.querySelectorAll("#tournamentContainer .court[data-court]").forEach(courtDiv => {
         const label = courtDiv.querySelector(".court-label");
-        if (label) label.textContent = getCourtName(parseInt(courtDiv.dataset.court, 10));
+        if (label) setCourtLabel(label, parseInt(courtDiv.dataset.court, 10));
       });
     }
 
@@ -2181,10 +2189,11 @@
         courtDiv.classList.add(`court-${match.court}`);
         courtDiv.dataset.court = match.court;
 
-        // Court names are user input: always set via textContent, never innerHTML.
+        // Court names are user input: always set via textContent and the title
+        // property, never innerHTML.
         const courtLabel = document.createElement('div');
         courtLabel.className = 'court-label';
-        courtLabel.textContent = getCourtName(match.court);
+        setCourtLabel(courtLabel, match.court);
         courtDiv.appendChild(courtLabel);
       }
 

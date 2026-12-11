@@ -108,12 +108,16 @@ body {
     text-align: left;
 }
 
+/* A name input fills its cell of the grid, its padding and border included
+   (AB#139), so it never reaches into the next cell; the line height keeps its
+   text as tall as before. */
 .player-names-table input {
+    box-sizing: border-box;
     font-size: 1em;
     padding: 5px;
     width: 100%;
     max-width: 30ch;
-    height: 1.5em;
+    line-height: 1.5;
 }
 
 /* Court Names – one input per court, same grid as the player names */
@@ -130,11 +134,12 @@ body {
     gap: 10px;
 }
 .court-names-table input {
+    box-sizing: border-box;
     font-size: 1em;
     padding: 5px;
     width: 100%;
     max-width: 30ch;
-    height: 1.5em;
+    line-height: 1.5;
 }
 
 /* Scoreboard Table Styles */
@@ -154,6 +159,10 @@ body {
     border: 1px solid #ccc;
     padding: 5px;
     text-align: left;
+}
+/* A long unbroken name wraps inside its cell. */
+.scoreboard-container td {
+    overflow-wrap: anywhere;
 }
 /* Narrow the points column */
 .scoreboard-container th:nth-child(2),
@@ -300,7 +309,15 @@ body {
     gap: 20px;
 }
 
-/* Court (Visual Representation) */
+/* Court (Visual Representation)
+   A court has a fixed size, and its parts are rows of a grid (AB#139): 50px
+   from the top, the score overlay (the two inputs, then a row of its own for
+   the score error), then the team labels in what is left above a 10px bottom
+   edge. A label is cut to that space, so neither a long name nor larger text
+   ever reaches the inputs or the error, and an error showing takes space from
+   the labels only: the court, its inputs and everything around them stay put.
+   The columns put each team label in its own half (5% from the side). The
+   court's name and centre line lie over the grid. */
 .court {
     position: relative;
     width: 330px;
@@ -309,8 +326,12 @@ body {
     border: 2px solid #000;
     border-radius: 8px;
     margin: 0 auto;
+    display: grid;
+    grid-template-columns: 5% 45% 45% 5%;
+    grid-template-rows: 50px auto minmax(0, 1fr) 10px;
 }
-/* Court name label (rendered by index.html; custom name or "Court N") */
+/* Court name label (rendered by index.html; custom name or "Court N"). A name
+   too long for its court is ellipsized here; its title holds it in full. */
 .court-label {
     position: absolute;
     top: 5px;
@@ -331,30 +352,46 @@ body {
     height: 100%;
     background-color: white;
 }
+/* A team label grows upwards from the bottom of its row: at most four lines,
+   fewer while the court shows a score error (the rest ellipsized; the
+   scoreboard shows every name in full). The line count only tidies the cut: the
+   row's height is what bounds the label, so text scaled up on a phone is cut,
+   not drawn over the inputs. A long unbroken name wraps inside it. */
 .team {
-    position: absolute;
-    width: 45%;
+    grid-row: 3;
+    align-self: end;
+    max-height: 100%;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
     text-align: center;
     color: white;
     font-weight: bold;
     font-size: 14px;
 }
+.court:has(.error-message:not(:empty)) .team {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+}
 .team.team-left {
-    left: 5%;
-    bottom: 10px;
+    grid-column: 2;
 }
 .team.team-right {
-    right: 5%;
-    bottom: 10px;
+    grid-column: 3;
 }
 
-/* Result Overlay */
+/* Result Overlay: the two score inputs, and below them a score error on a row
+   of its own, so neither input moves when one shows. Its padding is inside the
+   court. */
 .result-overlay-container {
-    position: absolute;
-    top: 50px;
-    left: 0;
-    width: 100%;
+    grid-row: 2;
+    grid-column: 1 / -1;
+    box-sizing: border-box;
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     padding: 0 10px;
 }
@@ -371,6 +408,7 @@ body {
     text-align: center;
 }
 .error-message {
+    flex-basis: 100%;
     font-size: 0.9em;
     color: red;
     text-align: center;
@@ -583,7 +621,6 @@ body {
    uncovered. tests/phone-layout.spec.js checks this at 320-430px wide, with
    the long and unbroken names it names; it is not a proof for every content. */
 @media (max-width: 600px) {
-    /* DEFERRED: AB#107 (the desktop score-error layout) */
     body {
         margin: 10px;
     }
@@ -641,33 +678,8 @@ body {
         width: auto;
         max-width: 330px;
     }
-    /* Phones only; the desktop score-error layout is deferred to AB#107.
-       The score overlay keeps its padding inside the court, and a score error
-       takes a row of its own below the two inputs, so neither input moves out
-       of its team's half. */
-    .result-overlay-container {
-        box-sizing: border-box;
-        flex-wrap: wrap;
-    }
-    .result-overlay-container .error-message {
-        flex-basis: 100%;
-    }
-    /* Long unbroken names wrap inside their team label and scoreboard cell. */
-    .team,
-    .scoreboard-container td {
-        overflow-wrap: anywhere;
-    }
-    /* A team label grows upwards from the bottom of the court: at most four
-       lines (the rest ellipsized; the scoreboard shows every name in full), so
-       it stays below the score inputs. The court's labels and centre line never
-       take a tap: one that reaches them goes to what lies beneath. */
-    .team {
-        display: -webkit-box;
-        -webkit-box-orient: vertical;
-        -webkit-line-clamp: 4;
-        line-clamp: 4;
-        overflow: hidden;
-    }
+    /* The court's labels and centre line never take a tap: one that reaches
+       them goes to what lies beneath. */
     .team,
     .court-label,
     .center-line {
