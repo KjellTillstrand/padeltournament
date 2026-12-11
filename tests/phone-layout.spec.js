@@ -1,6 +1,7 @@
 // tests/phone-layout.spec.js
 // DEFERRED: AB#172 (two-column-cap-unpinned, common-landscape-steps-stack)
 // DEFERRED: AB#173 (banner-fills-over-focused-input, untested-banner-shrink)
+// DEFERRED: AB#174 (error-spill-at-scaled-text, court-name-unreachable-on-phones)
 //
 // AB#92: the app on a phone. The page declares a device-width viewport, and at
 // phone widths (320-390 CSS pixels) no view is wider than the screen: every
