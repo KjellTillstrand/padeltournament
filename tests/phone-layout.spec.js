@@ -17,6 +17,9 @@
 const { test, expect } = require('@playwright/test');
 const { STATE_KEY } = require('./storage-keys');
 const { SAVE_AND_START_NEW, startANewTournament } = require('./new-tournament');
+// Mexicano "Generate next round" asks to confirm the scores it locks (AB#95); the
+// steps, with the wait of the app's activation guard, are shared.
+const { askForTheNextRound, letTheConfirmGuardPass, generateTheNextRound } = require('./generate-confirmation');
 
 const PHONE = { width: 390, height: 844 };
 const PHONE_WIDTHS = [320, 390];
@@ -216,24 +219,6 @@ async function startTheTournament(page, name) {
   await page.fill('#tournamentName', name);
   await page.click('#startTournamentBtn');
   await expect(page.locator('.round-header .left')).toHaveText('Round 1');
-}
-
-// Mexicano "Generate next round" asks to confirm the scores it locks (AB#95).
-async function askForTheNextRound(page) {
-  await page.click('#generateNextRoundBtn');
-  await expect(page.locator('#generateConfirmation')).toBeVisible();
-}
-// A click on Confirm is taken only once the scores have been on screen for the
-// app's guard time (no confirming by a double tap on Generate): wait it out.
-async function letTheConfirmGuardPass(page) {
-  await page.waitForFunction(
-    () => performance.now() - generateConfirmationShownAt >= CONFIRM_ACTIVATION_GUARD_MS, null, { polling: 50 });
-}
-async function generateTheNextRound(page) {
-  await askForTheNextRound(page);
-  await letTheConfirmGuardPass(page);
-  await page.getByRole('button', { name: 'Confirm and generate', exact: true }).click();
-  await expect(page.locator('#generateConfirmation')).toBeHidden();
 }
 
 // Twenty characters, the most Start accepts, of the widest letters.

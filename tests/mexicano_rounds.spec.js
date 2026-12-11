@@ -1,5 +1,6 @@
 // tests/mexicano_rounds.spec.js
 // DEFERRED: AB#171 (dead-guard-wait-keyboard, screenplay-kernel-duplicated)
+// DEFERRED: AB#176 (pin-math-max-self-referential, test-wall-clock-window)
 //
 // R-MEXICANO-ROUNDS (AB#59): a Mexicano tournament is played one round at a
 // time. The next round is offered only when the current one is complete,
@@ -8,6 +9,7 @@
 const { test, expect } = require('@playwright/test');
 const { STATE_KEY } = require('./storage-keys');
 const { DISCARD_AND_START_NEW, startANewTournament } = require('./new-tournament');
+const confirmation = require('./generate-confirmation');
 
 // --- Screenplay kernel (Actor / Task / Question) ---
 class Actor {
@@ -51,23 +53,12 @@ const CompleteTheRound = (lefts) => async (actor) => {
   for (const [index, left] of lefts.entries()) await actor.attemptsTo(EnterTheScore(index, left));
 };
 // Generating asks first (AB#95): the confirmation lists the scores it locks.
-const theConfirmation = (page) => page.getByRole('dialog', { name: /^Lock the scores of round \d+\?$/ });
-const AskForTheNextRound = async (actor) => {
-  await actor.page.click('#generateNextRoundBtn');
-  await expect(theConfirmation(actor.page)).toBeVisible();
-};
-// A click on Confirm is not taken within the app's guard time of the scores
-// being shown (a double click on Generate must not confirm unread): wait it out,
-// as a reader does, polled on the page's own performance.now().
-const LetTheConfirmGuardPass = async (actor) => {
-  await actor.page.waitForFunction(
-    () => performance.now() - generateConfirmationShownAt >= CONFIRM_ACTIVATION_GUARD_MS, null, { polling: 50 });
-};
-const ConfirmTheScores = async (actor) => {
-  await actor.attemptsTo(LetTheConfirmGuardPass);
-  await theConfirmation(actor.page).getByRole('button', { name: 'Confirm and generate', exact: true }).click();
-  await expect(theConfirmation(actor.page)).toBeHidden();
-};
+// The steps are shared (tests/generate-confirmation.js); a click on Confirm is
+// not taken within the app's guard time of the scores being shown.
+const theConfirmation = confirmation.theConfirmation;
+const AskForTheNextRound = async (actor) => confirmation.askForTheNextRound(actor.page);
+const LetTheConfirmGuardPass = async (actor) => confirmation.letTheConfirmGuardPass(actor.page);
+const ConfirmTheScores = async (actor) => confirmation.confirmTheScores(actor.page);
 const GoBackToTheScores = async (actor) => {
   await theConfirmation(actor.page).getByRole('button', { name: 'Back to scores', exact: true }).click();
   await expect(theConfirmation(actor.page)).toBeHidden();
@@ -1599,6 +1590,152 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     await expect(theConfirmation(page)).toBeVisible();
     await expect(page.locator('.round[data-round="2"]')).toHaveCount(0);
     expect((await organizer.asksFor(TheStoredState)).schedule.rounds).toHaveLength(1);
+    await organizer.attemptsTo(ConfirmTheScores);
+    expect(await organizer.asksFor(DisplayedRoundTitle)).toBe('Round 2');
+    expect(errors).toEqual([]);
+  });
+
+  // --- The guard's own paths (AB#113). The click is judged by event.timeStamp,
+  // so these forge it: a dispatched click whose timeStamp is set by script. ---
+
+  // A click on Confirm, handled now, whose timeStamp is stampOf(now) (undefined:
+  // absent), detail 1 as a pointer's. A source string, run inside the page.
+  const ForgedConfirmClick = `(stampOf) => {
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+    Object.defineProperty(click, 'timeStamp', { value: stampOf(performance.now()) });
+    document.getElementById('generateConfirmationConfirm').dispatchEvent(click);
+  }`;
+
+  for (const [label, stampOf] of [
+    ['absent', '() => undefined'],
+    ['zero', '() => 0'],
+    ['in the future', '(now) => now + 1e7'],
+  ]) {
+    test(`R-MEXICANO-ROUNDS: A click on Confirm whose time stamp is ${label} counts as made now`, async ({ page }) => {
+      const errors = collectErrors(page);
+      const organizer = theOrganizer(page);
+
+      // Given a completed 8-player round and its confirmation just open,
+      await organizer.attemptsTo(ChooseMexicanoFor(8), StartTheTournament('Stamp Cup'));
+      await organizer.attemptsTo(CompleteTheRound([18, 7]));
+      await organizer.attemptsTo(AskForTheNextRound);
+
+      // When a click on Confirm arrives whose time stamp is not a time on the
+      // page's clock, right away,
+      await page.evaluate(`(${ForgedConfirmClick})(${stampOf})`);
+
+      // Then it counts as made now, so within the guard time: it confirms nothing.
+      await expect(theConfirmation(page)).toBeVisible();
+      await expect(page.locator('.round[data-round="2"]')).toHaveCount(0);
+      expect((await organizer.asksFor(TheStoredState)).schedule.rounds).toHaveLength(1);
+
+      // And once the guard time has passed, such a click counts as made now too:
+      // it is taken, not judged by a stamp from before the confirmation was shown.
+      await organizer.attemptsTo(LetTheConfirmGuardPass);
+      await page.evaluate(`(${ForgedConfirmClick})(${stampOf})`);
+      await expect(theConfirmation(page)).toBeHidden();
+      expect(await organizer.asksFor(DisplayedRoundTitle)).toBe('Round 2');
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test('R-MEXICANO-ROUNDS: A click made before the confirmation was shown, and not taken, does not move the wait back', async ({ page }) => {
+    const errors = collectErrors(page);
+    const organizer = theOrganizer(page);
+
+    // Given a completed 8-player round and its confirmation just open,
+    await organizer.attemptsTo(ChooseMexicanoFor(8), StartTheTournament('Earlier Cup'));
+    await organizer.attemptsTo(CompleteTheRound([18, 7]));
+    await organizer.attemptsTo(AskForTheNextRound);
+
+    // When a click arrives that was made 100 ms before the scores were shown
+    // (a tap queued behind the opening),
+    const { shown, after } = await page.evaluate(() => {
+      const shown = generateConfirmationShownAt;
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+      Object.defineProperty(click, 'timeStamp', { value: shown - 100 });
+      document.getElementById('generateConfirmationConfirm').dispatchEvent(click);
+      return { shown, after: generateConfirmationShownAt };
+    });
+
+    // Then it is not taken, and the wait still counts from when the scores were
+    // shown, not from the earlier moment of that click,
+    await expect(theConfirmation(page)).toBeVisible();
+    expect(after).toBe(shown);
+
+    // so a click made 450 ms after they were shown is still held back.
+    const stillOpen = await page.evaluate(() => {
+      const until = generateConfirmationShownAt + 450;
+      while (performance.now() < until) { /* hold */ }
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+      Object.defineProperty(click, 'timeStamp', { value: until });
+      document.getElementById('generateConfirmationConfirm').dispatchEvent(click);
+      return document.getElementById('generateConfirmation').open;
+    });
+    expect(stillOpen).toBe(true);
+    expect((await organizer.asksFor(TheStoredState)).schedule.rounds).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+
+  test('R-MEXICANO-ROUNDS: The wait counts from when the confirmation was shown, not from when it began to open', async ({ page }) => {
+    const errors = collectErrors(page);
+    const organizer = theOrganizer(page);
+
+    // Given a completed 8-player round,
+    await organizer.attemptsTo(ChooseMexicanoFor(8), StartTheTournament('Slow Cup'));
+    await organizer.attemptsTo(CompleteTheRound([18, 7]));
+
+    // When the confirmation is slow to open (showModal takes 600 ms, the page
+    // busy meanwhile) and a click on Confirm, made as it finishes opening, is
+    // handled the moment the confirmation is open,
+    await page.evaluate(() => {
+      const showModal = HTMLDialogElement.prototype.showModal;
+      HTMLDialogElement.prototype.showModal = function slowShowModal() {
+        HTMLDialogElement.prototype.showModal = showModal;
+        const until = performance.now() + 600;
+        while (performance.now() < until) { /* busy */ }
+        window.theLateClick = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+        return showModal.call(this);
+      };
+      document.getElementById('generateNextRoundBtn').click();
+      document.getElementById('generateConfirmationConfirm').dispatchEvent(window.theLateClick);
+    });
+
+    // Then it confirms nothing: the scores had only just been shown.
+    await expect(theConfirmation(page)).toBeVisible();
+    await expect(page.locator('.round[data-round="2"]')).toHaveCount(0);
+    expect((await organizer.asksFor(TheStoredState)).schedule.rounds).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+
+  test('R-MEXICANO-ROUNDS: Scores shown anew after a change start the wait again', async ({ page }) => {
+    const errors = collectErrors(page);
+    const organizer = theOrganizer(page);
+
+    // Given a completed 8-player round and its confirmation open, the guard time passed,
+    await organizer.attemptsTo(ChooseMexicanoFor(8), StartTheTournament('Anew Cup'));
+    await organizer.attemptsTo(CompleteTheRound([18, 7]));
+    await organizer.attemptsTo(AskForTheNextRound);
+    await organizer.attemptsTo(LetTheConfirmGuardPass);
+
+    // When a score is changed under it by script (inert stops no dispatched
+    // event) and Confirm is clicked, so the confirmation shows the changed scores,
+    await page.locator('.matches-container .match').first().locator('.result-overlay-left input').evaluate((input) => {
+      input.value = '17';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.evaluate(`(${ForgedConfirmClick})((now) => now)`);
+    await expect(page.locator('#generateConfirmationChanged')).toHaveText(
+      'The scores changed since you asked. Check them and confirm again.');
+    expect((await organizer.asksFor(TheScoresToBeLocked))[0].slice(2, 4)).toEqual(['17', '7']);
+
+    // Then a click on Confirm right after is not taken: the wait starts again,
+    await page.evaluate(`(${ForgedConfirmClick})((now) => now)`);
+    await expect(theConfirmation(page)).toBeVisible();
+    await expect(page.locator('.round[data-round="2"]')).toHaveCount(0);
+    expect((await organizer.asksFor(TheStoredState)).schedule.rounds).toHaveLength(1);
+
+    // and one after the guard time is.
     await organizer.attemptsTo(ConfirmTheScores);
     expect(await organizer.asksFor(DisplayedRoundTitle)).toBe('Round 2');
     expect(errors).toEqual([]);

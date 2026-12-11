@@ -1,6 +1,7 @@
 // tests/scoreboard_ranking.spec.js
 const { test, expect } = require('@playwright/test');
 const { STATE_KEY } = require('./storage-keys');
+const { generateTheNextRound, theConfirmGuardMs } = require('./generate-confirmation');
 
 // --- Screenplay kernel (Actor / Task / Question) ---
 class Actor {
@@ -615,12 +616,10 @@ const TheStoredResultOfTheFirstMatch = (roundIndex) => async (actor) => {
 // held (AB#110), the control is not offered until that activation ends the
 // entry; a real pointer is not stopped by aria-disabled, so the click is forced.
 const GenerateTheNextRound = async (actor) => {
-  const confirmation = actor.page.locator('#generateConfirmation');
-  await actor.page.locator('#generateNextRoundBtn').click({ force: true });
-  await expect(confirmation).toBeVisible();
-  await actor.attemptsTo(LetTimePass(await actor.page.evaluate(() => CONFIRM_ACTIVATION_GUARD_MS + 1)));
-  await confirmation.getByRole('button', { name: 'Confirm and generate', exact: true }).click();
-  await expect(confirmation).toBeHidden();
+  await generateTheNextRound(actor.page, {
+    force: true,
+    letTheGuardPass: async (page) => actor.attemptsTo(LetTimePass(await theConfirmGuardMs(page))),
+  });
 };
 
 // Type into the first match's left score, key by key, staying in the input.
