@@ -618,8 +618,9 @@ body {
 
 /* Phones (AB#92): the setup and round views fit the screen width, so they need
    no sideways scrolling, and every court's score inputs are on screen and
-   uncovered. tests/phone-layout.spec.js checks this at 320-430px wide, with
-   the long and unbroken names it names; it is not a proof for every content. */
+   uncovered. tests/phone-layout.spec.js checks this at 320-390px wide (the
+   round header also at 360, 412 and 430px), with the long and unbroken names
+   it names; it is not a proof for every content. */
 @media (max-width: 600px) {
     body {
         margin: 10px;
