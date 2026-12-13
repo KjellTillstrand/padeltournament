@@ -2613,6 +2613,7 @@
     // What the confirmation shows ({ schedule, locked }): set each time its
     // scores are shown, and null after a close event that finds it closed (see
     // its close listener). Read only while it is open (confirmGenerateNextRound).
+    // DEFERRED: AB#177 (stale-confirmation-snapshot-window, comment-credits-wrong-mechanism)
     let generateConfirmationShows = null;
     // A click or tap on Confirm made this soon after the confirmation shows its
     // scores, or after the last click or tap on Confirm not taken, is not taken:
