@@ -262,10 +262,14 @@
     <p id="generateConfirmationChanged" class="confirm-changed" role="status"></p>
     <!-- role="list": list-style none drops the list role in WebKit (VoiceOver). -->
     <ul id="generateConfirmationScores" role="list"></ul>
-    <div class="dialog-buttons">
-      <button type="button" id="generateConfirmationBack">Back to scores</button>
+    <!-- Back to scores submits this form, which closes the confirmation with
+         its value, "back", as returnValue. Confirm does not submit it: its
+         click is judged first, and confirmGenerateNextRound closes the
+         confirmation or keeps it open. -->
+    <form method="dialog" class="dialog-buttons">
+      <button value="back" id="generateConfirmationBack">Back to scores</button>
       <button type="button" id="generateConfirmationConfirm">Confirm and generate</button>
-    </div>
+    </form>
   </dialog>
 
   <!-- New Tournament on a tournament in progress asks what becomes of it
@@ -2520,13 +2524,18 @@
       if (reannounce || announcer.dataset.key !== key) announceNextRoundState(text, key);
     }
 
-    // Announce through the polite live region, in one write. Rewriting the text
-    // it already holds is no change, which assistive technology may skip, so a
-    // repeat toggles a trailing no-break space: every announcement is a real
-    // change of the text. (Clear-then-set is two writes and needs a timer.)
+    // Set a live region's text, in one write. Rewriting the text it already
+    // holds is no change, which assistive technology may skip, so a repeat
+    // toggles a trailing no-break space: every write is a real change of the
+    // text. (Clear-then-set is two writes and needs a timer.)
+    function setLiveText(region, text) {
+      region.textContent = region.textContent === text ? text + "\u00A0" : text;
+    }
+
+    // Announce through the polite live region (see setLiveText).
     function announceNextRoundState(text, key) {
       const announcer = document.getElementById("nextRoundAnnouncement");
-      announcer.textContent = announcer.textContent === text ? text + "\u00A0" : text;
+      setLiveText(announcer, text);
       announcer.dataset.key = key;
     }
 
@@ -2601,15 +2610,20 @@
       });
     }
 
-    // What the open confirmation shows ({ schedule, locked }), or null when it is
-    // closed.
+    // What the confirmation shows ({ schedule, locked }): set each time its
+    // scores are shown, and null after a close event that finds it closed (see
+    // its close listener). Read only while it is open (confirmGenerateNextRound).
     let generateConfirmationShows = null;
     // A click or tap on Confirm made this soon after the confirmation shows its
-    // scores is not taken: the second click or tap of a double one on Generate
-    // can land on Confirm, drawn where Generate was, before anything was read.
+    // scores, or after the last click or tap on Confirm not taken, is not taken:
+    // the second click or tap of a double one on Generate can land on Confirm,
+    // drawn where Generate was, before anything was read.
     // DEFERRED: AB#113 (feedback on a held-back click)
     const CONFIRM_ACTIVATION_GUARD_MS = 500;
-    // performance.now() when the scores were last shown: the clock of event.timeStamp.
+    // performance.now() (the clock of event.timeStamp) when the scores were last
+    // shown, moved on to the time a click or tap on Confirm held back since was
+    // made, if that is later: the guard's wait counts from it (see
+    // confirmGenerateNextRound).
     let generateConfirmationShownAt = 0;
     const SCORES_CHANGED_TEXT = "The scores changed since you asked. Check them and confirm again.";
 
@@ -2628,14 +2642,17 @@
       if (dialog.open) return;
       document.getElementById("generateConfirmationChanged").textContent = "";
       showTheScoresToConfirm();
+      // Escape closes it with no value, which leaves returnValue as the last
+      // close set it ("confirm" included): each opening starts from none.
       dialog.returnValue = "";
       dialog.showModal();
-      generateConfirmationShownAt = performance.now(); // shown now, not when filled
-      document.getElementById("generateConfirmationTitle").focus();
+      markTheScoresShown(); // once shown, not when filled
+      focusConfirmationHeading({ scroll: true });
     }
 
     // Fill the confirmation with the latest round's scores as they are now, and
-    // remember what it shows. (The caller stamps when: generateConfirmationShownAt.)
+    // remember what it shows. The caller marks when they are shown
+    // (markTheScoresShown), once they are on screen.
     function showTheScoresToConfirm() {
       const latest = currentSchedule.rounds[currentSchedule.rounds.length - 1];
       document.getElementById("generateConfirmationTitle").textContent =
@@ -2678,32 +2695,32 @@
     function confirmGenerateNextRound(event) {
       const dialog = document.getElementById("generateConfirmation");
       if (!dialog.open) return;
-      const title = document.getElementById("generateConfirmationTitle");
       // Not a confirmation: a click or tap (detail 1 and up) made within
       // CONFIRM_ACTIVATION_GUARD_MS of the scores being shown, or of the last
       // click or tap not taken. Each one not taken restarts the wait, so a run of
-      // clicks or taps (a triple click, a burst) confirms nothing until a pause;
-      // a single deliberate click is never held back. Judged by the time of the
+      // clicks or taps (a triple click, a burst) confirms nothing until a pause,
+      // and a single click or tap is held back too when it is made within that
+      // time of the scores being shown. Judged by the time of the
       // input itself (event.timeStamp, the clock of performance.now()), so a tap
       // queued behind a slow opening counts from when it was made; a timeStamp
       // that is not a time on that clock (absent, or in the future) counts as now.
-      // Focus goes back to the heading, without scrolling a long confirmation
-      // back to its top, or a later Enter would confirm from the Confirm button
-      // the press focused. A keyboard activation (detail 0) is taken at once:
-      // focus starts on the heading, so reaching Confirm takes a deliberate Tab.
+      // Focus goes back to the heading, without scrolling (see
+      // focusConfirmationHeading), or a later Enter would confirm from the
+      // Confirm button the press focused. A keyboard activation (detail 0) is
+      // taken at once: focus starts on the heading, so reaching Confirm takes a
+      // deliberate Tab.
       if (event && event.detail > 0) {
         const now = performance.now();
         const at = event.timeStamp > 0 && event.timeStamp <= now ? event.timeStamp : now;
         if (at - generateConfirmationShownAt < CONFIRM_ACTIVATION_GUARD_MS) {
           generateConfirmationShownAt = Math.max(generateConfirmationShownAt, at);
-          title.focus({ preventScroll: true });
+          focusConfirmationHeading({ scroll: false });
           return;
         }
       }
       const shows = generateConfirmationShows;
       const sameTournament = !!shows && shows.schedule === currentSchedule && isMexicanoPlay();
       if (sameTournament && shows.locked === latestRoundAsLocked()) {
-        generateConfirmationShows = null;
         dialog.close("confirm");
         generateNextRound();
         return;
@@ -2717,16 +2734,29 @@
       // Generate, which says why.
       if (sameTournament && !nextRoundRefused()) {
         showTheScoresToConfirm();
-        generateConfirmationShownAt = performance.now(); // shown anew: the wait starts again
-        const note = document.getElementById("generateConfirmationChanged");
-        // A repeat is a real change of the text (see announceNextRoundState).
-        note.textContent = note.textContent === SCORES_CHANGED_TEXT ? SCORES_CHANGED_TEXT + "\u00A0" : SCORES_CHANGED_TEXT;
-        title.focus();
+        markTheScoresShown(); // shown anew: the wait starts again
+        setLiveText(document.getElementById("generateConfirmationChanged"), SCORES_CHANGED_TEXT);
+        focusConfirmationHeading({ scroll: true });
         return;
       }
-      generateConfirmationShows = null;
       dialog.close("changed");
       updateNextRoundControl(true);
+    }
+
+    // The scores are on screen now: the guard's wait counts from this moment
+    // (see generateConfirmationShownAt).
+    function markTheScoresShown() {
+      generateConfirmationShownAt = performance.now();
+    }
+
+    // Focus the confirmation's heading, not a button, so a later Enter neither
+    // confirms nor goes back. scroll: whether to bring the heading into view.
+    // Yes when the scores have just been shown, to be read from the heading down.
+    // No after a click or tap held back: the confirmation stays scrolled where it
+    // was (on a phone, perhaps down to Confirm, the heading off screen), so
+    // Confirm stays where it was tapped.
+    function focusConfirmationHeading({ scroll }) {
+      document.getElementById("generateConfirmationTitle").focus({ preventScroll: !scroll });
     }
 
     function focusGenerateControl() {
@@ -2734,16 +2764,14 @@
       if (button) button.focus();
     }
 
-    // Back to scores, Escape, or scores no longer complete: nothing is generated,
-    // and focus returns to the Generate button. (Confirm closes it with
-    // returnValue "confirm".)
-    document.getElementById("generateConfirmationBack").addEventListener("click", function () {
-      document.getElementById("generateConfirmation").close("back");
-    });
+    // Back to scores (its form's submission), Escape, or scores no longer
+    // complete: nothing is generated, and focus returns to the Generate button.
+    // (Confirm closes it with returnValue "confirm".)
     document.getElementById("generateConfirmationConfirm").addEventListener("click", confirmGenerateNextRound);
     document.getElementById("generateConfirmation").addEventListener("close", function () {
-      // The close event comes after close() returns: by then the confirmation
-      // may be open again (Generate activated at once), and is left as it is.
+      // The close event comes after the confirmation has closed, not at once: by
+      // then it may be open again (Generate activated at once), and is left as
+      // it is. Otherwise what it showed is forgotten here, however it closed.
       if (this.open) return;
       generateConfirmationShows = null;
       if (this.returnValue !== "confirm") focusGenerateControl();
@@ -2829,12 +2857,10 @@
 
     // Announce the round on screen by its heading's text, through the polite
     // live region #roundAnnouncement, in one write. A repeat is a real change of
-    // the text (see announceNextRoundState).
+    // the text (see setLiveText).
     function announceRoundShown() {
       if (!roundHeaderView) return;
-      const text = roundHeaderView.title.textContent;
-      const announcer = document.getElementById("roundAnnouncement");
-      announcer.textContent = announcer.textContent === text ? text + "\u00A0" : text;
+      setLiveText(document.getElementById("roundAnnouncement"), roundHeaderView.title.textContent);
     }
 
     // The round's last announcement leaves with the round, or the tournament,
