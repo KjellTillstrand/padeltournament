@@ -5,6 +5,7 @@ const {
   STATE_MIGRATED_KEY, SAVED_TOURNAMENTS_MIGRATED_KEY,
 } = require('./storage-keys');
 const { SAVE_AND_START_NEW, DISCARD_AND_START_NEW, startANewTournament } = require('./new-tournament');
+const { generateTheNextRound } = require('./generate-confirmation');
 
 test.describe('General Functionality of Tournament Manager', () => {
 
@@ -502,18 +503,6 @@ test.describe('Malformed or hostile persisted state', () => {
 
   // --- Started Mexicano tournaments (AB#59) ---
   // "Generate next round" asks to confirm the scores it locks (AB#95): ask, and confirm.
-  async function generateTheNextRound(page) {
-    const confirmation = page.locator('#generateConfirmation');
-    await page.click('#generateNextRoundBtn');
-    await expect(confirmation).toBeVisible();
-    // A click on Confirm is taken only once the scores have been on screen for
-    // the app's guard time: wait it out.
-    await page.waitForFunction(
-      () => performance.now() - generateConfirmationShownAt >= CONFIRM_ACTIVATION_GUARD_MS, null, { polling: 50 });
-    await confirmation.getByRole('button', { name: 'Confirm and generate', exact: true }).click();
-    await expect(confirmation).toBeHidden();
-  }
-
   // A genuine Mexicano state, taken from the app itself: a 9-player tournament
   // started, its round 1 completed and round 2 generated, so round 1 is locked.
   async function captureARealMexicanoState(context) {
