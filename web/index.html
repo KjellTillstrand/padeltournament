@@ -39,7 +39,8 @@
     }
     /* In the accessibility tree, off screen: the announcers of the next round's
        state (#nextRoundAnnouncement), whose visible counterpart is #nextRoundStatus,
-       and of the round a step shows (#roundAnnouncement). */
+       and of the round a step shows (#roundAnnouncement); and the words the
+       Generate confirmation's matches are read with (see showTheScoresToConfirm). */
     .visually-hidden {
       position: absolute;
       width: 1px;
@@ -2143,6 +2144,7 @@
       // have seeded a later round and must never change.
       function onEdit(source, target) {
         if (isRoundLocked(roundIndex)) return;
+        lastEditedScoreInput = source;
         if (!mayStillBecomeAnotherScore(source)) {
           complete(source, target);
           return;
@@ -2626,6 +2628,12 @@
     // made, if that is later: the guard's wait counts from it (see
     // confirmGenerateNextRound).
     let generateConfirmationShownAt = 0;
+    // The score input the Organizer last edited (see onEdit in
+    // createResultOverlay), or null: where going back from the confirmation
+    // returns focus (see focusWhereTheScoresWereLeft). An input of a round view
+    // since replaced (every re-render of the round shown replaces its inputs)
+    // is no longer in the page, and does not count; a page loaded anew has none.
+    let lastEditedScoreInput = null;
     const SCORES_CHANGED_TEXT = "The scores changed since you asked. Check them and confirm again.";
 
     // Ask before generating (AB#95). A score entry ends when the Organizer
@@ -2662,6 +2670,14 @@
         "Generating round " + (latest.roundNumber + 1) + " locks these scores: " +
         "its pairings are made from them, and they can no longer be changed.";
       // Court and player names are user input: textContent only.
+      // Each match is shown as on the court: left team, the scores with an en
+      // dash between them, right team.
+      // A screen reader reads it as "Court 1: 18 to 6. A & B: 18. C & D: 6."
+      // (AB#143): the en dash is read as "dash" or not at all, so it is hidden
+      // from it and a visually hidden "to" is read in its place; and each team
+      // is named with its own score (visually hidden), rather than left to be
+      // matched to a score by the order they are read in. The teams as shown are
+      // hidden from it: that naming reads them.
       const items = latest.matches.map(match => {
         const item = document.createElement("li");
         const court = document.createElement("span");
@@ -2672,6 +2688,7 @@
         const teamLeft = document.createElement("span");
         teamLeft.className = "confirm-team-left";
         teamLeft.textContent = match.teams[0].join(" & ");
+        teamLeft.setAttribute("aria-hidden", "true");
         const score = document.createElement("span");
         score.className = "confirm-score";
         const scoreLeft = document.createElement("span");
@@ -2680,16 +2697,31 @@
         const scoreRight = document.createElement("span");
         scoreRight.className = "confirm-score-right";
         scoreRight.textContent = parseScore(match.result.right, totalPoints);
-        score.append(scoreLeft, " \u2013 ", scoreRight); // an en dash
+        const dash = document.createElement("span");
+        dash.textContent = " \u2013 "; // an en dash
+        dash.setAttribute("aria-hidden", "true");
+        score.append(scoreLeft, visuallyHiddenText(" to "), dash, scoreRight);
         const teamRight = document.createElement("span");
         teamRight.className = "confirm-team-right";
         teamRight.textContent = match.teams[1].join(" & ");
+        teamRight.setAttribute("aria-hidden", "true");
         result.append(teamLeft, score, teamRight);
-        item.append(court, result);
+        const teams = visuallyHiddenText(". " +
+          teamLeft.textContent + ": " + scoreLeft.textContent + ". " +
+          teamRight.textContent + ": " + scoreRight.textContent + ".");
+        item.append(court, visuallyHiddenText(": "), result, teams);
         return item;
       });
       document.getElementById("generateConfirmationScores").replaceChildren(...items);
       generateConfirmationShows = { schedule: currentSchedule, locked: latestRoundAsLocked() };
+    }
+
+    // Text read by a screen reader but not shown (see .visually-hidden).
+    function visuallyHiddenText(text) {
+      const span = document.createElement("span");
+      span.className = "visually-hidden";
+      span.textContent = text;
+      return span;
     }
 
     // Confirm activated: generate, locking exactly the scores shown.
@@ -2765,9 +2797,29 @@
       if (button) button.focus();
     }
 
-    // Back to scores (its form's submission), Escape, or scores no longer
-    // complete: nothing is generated, and focus returns to the Generate button.
-    // (Confirm closes it with returnValue "confirm".)
+    // Going back from the confirmation (AB#143, the operator's decision of
+    // 2026-10-31): focus returns to the score input the Organizer last edited
+    // in the round shown, the score being gone back for; to Generate when there
+    // is none (none edited since the round was shown, or the input since
+    // disabled). Without scrolling: this follows a tap on Back, the
+    // confirmation is gone from under the finger, and a page scrolled to bring
+    // the input into view would move under it, so a second tap would land on
+    // what was elsewhere (AB#140's class). The input may be off screen then;
+    // a screen reader's cursor follows focus there all the same.
+    function focusWhereTheScoresWereLeft() {
+      const input = lastEditedScoreInput;
+      if (input && input.isConnected && !input.disabled) {
+        input.focus({ preventScroll: true });
+        return;
+      }
+      focusGenerateControl();
+    }
+
+    // Back to scores (its form's submission, returnValue "back") or Escape
+    // (returnValue "", as each opening sets it): nothing is generated, and
+    // focus returns to where the scores were left. Scores no longer complete
+    // (returnValue "changed"): nothing is generated, and focus returns to the
+    // Generate button, which says why. (Confirm closes it with "confirm".)
     document.getElementById("generateConfirmationConfirm").addEventListener("click", confirmGenerateNextRound);
     document.getElementById("generateConfirmation").addEventListener("close", function () {
       // The close event comes after the confirmation has closed, not at once: by
@@ -2775,7 +2827,8 @@
       // it is. Otherwise what it showed is forgotten here, however it closed.
       if (this.open) return;
       generateConfirmationShows = null;
-      if (this.returnValue !== "confirm") focusGenerateControl();
+      if (this.returnValue === "back" || this.returnValue === "") focusWhereTheScoresWereLeft();
+      else if (this.returnValue !== "confirm") focusGenerateControl();
     });
 
     // Generate the round after the latest one, from the standings the scoreboard

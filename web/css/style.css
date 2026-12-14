@@ -441,9 +441,11 @@ body {
 .confirm-changed:not(:empty) {
     margin: 10px 0;
 }
+/* No space below the list or its last match: the row of buttons below it has
+   that space as its top padding (see #generateConfirmation .dialog-buttons). */
 #generateConfirmationScores {
     list-style: none;
-    margin: 10px 0;
+    margin: 10px 0 0;
     padding: 0;
 }
 #generateConfirmationScores li {
@@ -453,6 +455,9 @@ body {
     margin-bottom: 8px;
     /* Long unbroken names wrap instead of widening the dialog. */
     overflow-wrap: anywhere;
+}
+#generateConfirmationScores li:last-child {
+    margin-bottom: 0;
 }
 .confirm-court {
     display: block;
@@ -494,6 +499,22 @@ body {
 #generateConfirmationConfirm {
     background-color: #006400; /* Dark green, as the round buttons */
     color: #fff;
+}
+/* Back and Confirm in a row of their own at the confirmation's bottom (AB#143):
+   when it scrolls (a phone, many courts), the row stays at its bottom edge, on
+   screen as it opens and wherever it is scrolled, and the matches scroll
+   beneath it; scrolled to its end, the last match is above it. The row spans
+   the confirmation's padding, opaque, so nothing scrolls by at its sides or
+   below it. Its top padding is the 10px the list's bottom margin (into which
+   the last match's collapsed) was before: where the confirmation does not
+   scroll, it and its buttons have the size and place they had. Checked by
+   tests/phone-layout.spec.js at 320 and 390px wide with six courts. */
+#generateConfirmation .dialog-buttons {
+    position: sticky;
+    bottom: -16px;
+    margin: 0 -16px -16px;
+    padding: 10px 16px 16px;
+    background-color: #fff;
 }
 #generateConfirmationConfirm:hover {
     background-color: #004d00;

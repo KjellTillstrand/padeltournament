@@ -224,6 +224,20 @@ async function startTheTournament(page, name) {
 // Twenty characters, the most Start accepts, of the widest letters.
 const wideName = (i) => (i % 2 ? 'M' : 'W').repeat(19) + String.fromCharCode(65 + i);
 
+// A Mexicano round of 24 players of the widest names on 6 courts, every court
+// scored 12-12 (the last one, court 6, last), and the generate confirmation open:
+// taller than a phone's screen, so it scrolls. Returns court 6's left score input.
+async function openTheConfirmationOfSixCourts(page, name) {
+  await page.goto('/');
+  await chooseTheTournament(page, { format: 'mexicano', players: 24, courts: 6 });
+  for (let i = 0; i < 24; i++) await page.fill(`#playerInput_${i}`, wideName(i));
+  await startTheTournament(page, name);
+  const lefts = page.locator('.matches-container .match .result-overlay-left input');
+  for (let i = 0; i < 6; i++) await lefts.nth(i).fill('12');
+  await askForTheNextRound(page);
+  return lefts.nth(5);
+}
+
 test.describe('Phone layout', () => {
   test('the page declares a device-width viewport and leaves zoom enabled', async ({ page }) => {
     await page.goto('/');
@@ -474,6 +488,83 @@ test.describe('Phone layout', () => {
       await expect(page.locator('.round-header .left')).toHaveText('Round 1');
     });
   });
+
+  // AB#143: the Mexicano generate confirmation of six courts on a phone scrolls.
+  // Back and Confirm are in a row at its bottom, on screen as it opens and
+  // wherever it is scrolled; the teams of a match stay side by side. Going back
+  // returns focus to the score last edited without moving the page.
+  for (const width of PHONE_WIDTHS) {
+    test.describe(`at ${width}x844, the Mexicano generate confirmation of six courts`, () => {
+      test.use({ viewport: { width, height: PHONE.height } });
+
+      test('Back and Confirm are on screen as it opens and wherever it is scrolled, the last match scrolls clear of them, and the teams stay side by side', async ({ page }) => {
+        await openTheConfirmationOfSixCourts(page, 'Sticky Cup');
+        const seen = await page.evaluate(() => {
+          const dialog = document.getElementById('generateConfirmation');
+          const style = getComputedStyle(dialog);
+          const box = dialog.getBoundingClientRect();
+          // What of the confirmation is on screen: inside its border and the viewport.
+          const top = Math.max(0, box.top + parseFloat(style.borderTopWidth));
+          const bottom = Math.min(window.innerHeight, box.bottom - parseFloat(style.borderBottomWidth));
+          const end = dialog.scrollHeight - dialog.clientHeight;
+          const buttons = ['generateConfirmationBack', 'generateConfirmationConfirm'].map((id) => document.getElementById(id));
+          const at = (scrollTop) => {
+            dialog.scrollTop = scrollTop;
+            return buttons.map((button) => {
+              const r = button.getBoundingClientRect();
+              return {
+                button: button.textContent, scrollTop: dialog.scrollTop, top: r.top, bottom: r.bottom,
+                onScreen: r.top >= top && r.bottom <= bottom,
+                reached: document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === button,
+              };
+            });
+          };
+          const positions = [0, Math.round(end / 2), end].flatMap(at);
+          // Scrolled to its end, the last match is above the buttons' row.
+          const items = [...dialog.querySelectorAll('li')];
+          const lastMatchBottom = items[items.length - 1].getBoundingClientRect().bottom;
+          const rowTop = dialog.querySelector('.dialog-buttons').getBoundingClientRect().top;
+          // Each match: its left team, score and right team on one row, apart.
+          const notSideBySide = items.filter((item) => {
+            const [left, score, right] = ['.confirm-team-left', '.confirm-score', '.confirm-team-right']
+              .map((part) => item.querySelector(part).getBoundingClientRect());
+            const level = (a, b) => a.top < b.bottom && b.top < a.bottom;
+            return !(left.right <= score.left && score.right <= right.left && level(left, score) && level(score, right));
+          }).map((item) => item.querySelector('.confirm-court').textContent);
+          dialog.scrollTop = 0;
+          return { end, top, bottom, positions, lastMatchBottom, rowTop, notSideBySide };
+        });
+        expect(seen.end, 'the confirmation scrolls').toBeGreaterThan(0);
+        expect(seen.positions.filter((p) => !p.onScreen || !p.reached),
+          `Back and Confirm, on screen (${seen.top} to ${seen.bottom}) and reached by a tap`).toEqual([]);
+        expect(seen.lastMatchBottom, 'the last match scrolls clear of the buttons').toBeLessThanOrEqual(seen.rowTop + 0.5);
+        expect(seen.notSideBySide).toEqual([]);
+      });
+
+      test('Back, tapped, returns focus to the score last edited without moving the page', async ({ page }) => {
+        const lastEdited = await openTheConfirmationOfSixCourts(page, 'Focus Cup');
+        // The score last edited, court 6's, is off screen: the page is scrolled
+        // to Generate, at the top of the round.
+        const { inputOffScreen, back, scrollY } = await page.evaluate(() => {
+          const input = document.querySelectorAll('.matches-container .match .result-overlay-left input')[5].getBoundingClientRect();
+          const dialog = document.getElementById('generateConfirmation');
+          dialog.scrollTop = dialog.scrollHeight; // where Back is on screen with or without its row
+          const r = document.getElementById('generateConfirmationBack').getBoundingClientRect();
+          return {
+            inputOffScreen: input.top >= window.innerHeight || input.bottom <= 0,
+            back: { x: r.left + r.width / 2, y: r.top + r.height / 2 },
+            scrollY: window.scrollY,
+          };
+        });
+        expect(inputOffScreen, 'court 6\'s score is off screen').toBe(true);
+        await page.mouse.click(back.x, back.y);
+        await expect(page.locator('#generateConfirmation')).toBeHidden();
+        await expect(lastEdited).toBeFocused();
+        expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
+        await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+      });
+    });
+  }
 
   // Save and New Tournament stay put from round to round, so a tap that went
   // to NEXT ROUND or PREVIOUS ROUND in one round never lands on them in the
