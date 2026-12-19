@@ -3,6 +3,7 @@
 // DEFERRED: AB#173 (banner-fills-over-focused-input, untested-banner-shrink)
 // DEFERRED: AB#174 (error-spill-at-scaled-text, court-name-unreachable-on-phones)
 // DEFERRED: AB#175 (tap-clearance-pin-trimmed, latent-null-hit-vacuity)
+// DEFERRED: AB#178 (focus-return-virtual-keyboard-shift, aria-hidden-visible-names)
 //
 // AB#92: the app on a phone. The page declares a device-width viewport, and at
 // phone widths (320-390 CSS pixels; the round header also at 360, 412 and 430)
