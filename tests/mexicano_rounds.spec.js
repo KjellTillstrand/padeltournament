@@ -1,6 +1,7 @@
 // tests/mexicano_rounds.spec.js
 // DEFERRED: AB#171 (dead-guard-wait-keyboard, screenplay-kernel-duplicated)
 // DEFERRED: AB#176 (pin-math-max-self-referential, test-wall-clock-window)
+// DEFERRED: AB#179 (dead-reverse-misleading-ordinals, deferred-default-schedule-consolidation)
 //
 // R-MEXICANO-ROUNDS (AB#59): a Mexicano tournament is played one round at a
 // time. The next round is offered only when the current one is complete,
@@ -1892,5 +1893,69 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     // and the refusal still says which court waits for a score.
     await expect(theAnnouncement(page)).toHaveText(/^Waiting for a valid score on: Court 2\./);
     expect(errors).toEqual([]);
+  });
+
+  // @verifies REQ-46
+  test('R-MEXICANO-PAIRING: among equally rested Players tied on points, the one later in the player list rests first', async ({ page }) => {
+    // The tie, built from real results. Round 1 is a random draw, so it is read
+    // from the screen, then scored so that the four Players who share the BOTTOM of
+    // the eight who played are tied on points yet on different teams and courts:
+    //   court 1: left team wins 16-8      court 2: left team loses 8-16
+    //   => 16 points: court 1's left team + court 2's right team (rank 1-4)
+    //       8 points: court 1's right team + court 2's left team (rank 5-8)
+    // None of those eight has rested; the two who did rest in round 1 have 0
+    // points and rest once, so they play in round 2. The two Players to rest are
+    // therefore taken from the four tied on 8 points, all with equal (zero) rests,
+    // who share one placement: the documented rule is that the later in the player
+    // list rests first. The names are not in alphabetical order, so the player
+    // list, not a sort by name, is what the expectation reads.
+    const organizer = theOrganizer(page);
+    const names = ['Mia', 'Abe', 'Zoe', 'Kit', 'Dan', 'Uma', 'Bea', 'Ola', 'Fox', 'Ivo'];
+    const listIndex = (player) => names.indexOf(player);
+    const inListOrder = (players) => [...players].sort((a, b) => listIndex(a) - listIndex(b));
+
+    await organizer.attemptsTo(ChooseMexicanoFor(10));
+    await organizer.attemptsTo(NameThePlayers(names));
+    await organizer.attemptsTo(StartTheTournament('Rest tie-break'));
+    await expect(page.locator('.round-header .left')).toHaveText('Round 1');
+    const roundOneResting = await organizer.asksFor(TheRestingPlayers);
+    expect(roundOneResting).toHaveLength(2);
+    const [[courtOneLeft, courtOneRight], [courtTwoLeft, courtTwoRight]] = await organizer.asksFor(TheMatchesOnScreen);
+    const tiedOnTop = [...courtOneLeft, ...courtTwoRight];
+    const tiedAtTheBottom = [...courtOneRight, ...courtTwoLeft];
+
+    await organizer.attemptsTo(CompleteTheRound([16, 8]));
+    await expect(page.locator('.matches-container .match').nth(0).locator('.result-overlay-right input')).toHaveValue('8');
+    await expect(page.locator('.matches-container .match').nth(1).locator('.result-overlay-right input')).toHaveValue('16');
+    // The scoreboard, read now but asserted last, so that the round's own outcome
+    // is checked first: tied Players are listed in player-list order, the two who
+    // rested (0 points) last.
+    const ranking = await organizer.asksFor(TheRanking);
+
+    await organizer.attemptsTo(GenerateTheNextRound);
+    expect(await organizer.asksFor(DisplayedRoundTitle)).toBe('Round 2');
+
+    // The two latest in the player list, of the four tied and equally rested, rest;
+    // the other two of them play, as do the round 1 resters.
+    const [firstToRest, secondToRest] = inListOrder(tiedAtTheBottom).slice(2).reverse();
+    const roundTwoResting = await organizer.asksFor(TheRestingPlayers);
+    expect(roundTwoResting).toHaveLength(2);
+    expect(new Set(roundTwoResting)).toEqual(new Set([firstToRest, secondToRest]));
+    for (const player of [...inListOrder(tiedAtTheBottom).slice(0, 2), ...roundOneResting]) {
+      expect(roundTwoResting).not.toContain(player);
+    }
+    // The eight who play are paired by rank with those two taken out: the top four
+    // (tied on 16, in list order) on court 1, 1st & 4th against 2nd & 3rd.
+    const [a, b, c, d] = inListOrder(tiedOnTop);
+    const matches = await organizer.asksFor(TheMatchesOnScreen);
+    expect(matches[0]).toEqual([[a, d], [b, c]]);
+    expect(matches[1].flat().sort()).toEqual(
+      [...inListOrder(tiedAtTheBottom).slice(0, 2), ...roundOneResting].sort());
+    // The standings order the round was paired by.
+    expect(ranking).toEqual([
+      ...inListOrder(tiedOnTop),
+      ...inListOrder(tiedAtTheBottom),
+      ...inListOrder(roundOneResting),
+    ]);
   });
 });
