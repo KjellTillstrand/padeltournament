@@ -111,6 +111,23 @@ const TheScoresOnTheCourts = async (actor) =>
     m.querySelector('.result-overlay-right input').value,
     m.dataset.teamRight.split(',').join(' & '),
   ]));
+// The open confirmation's matches as a screen reader reads them: each list
+// item's text in the accessibility tree (Playwright's aria snapshot, so text
+// hidden from it, aria-hidden, is left out and visually hidden text is in).
+// The snapshot puts a space between parts laid out as blocks; one before a
+// punctuation mark is dropped (it is not read).
+const TheMatchesAsRead = async (actor) => {
+  const items = theConfirmation(actor.page).getByRole('listitem');
+  const read = [];
+  for (let index = 0; index < await items.count(); index++) {
+    const snapshot = (await items.nth(index).ariaSnapshot()).trim();
+    const text = snapshot.match(/^- listitem: (.*)$/s);
+    expect(text, `list item ${index} is one line of text: ${snapshot}`).not.toBeNull();
+    // A text with YAML's special characters (": ") is quoted, as JSON is.
+    read.push((text[1].startsWith('"') ? JSON.parse(text[1]) : text[1]).replace(/\s+([.:])/g, '$1'));
+  }
+  return read;
+};
 
 // Uncaught exceptions and console errors: none may occur on any Mexicano path.
 function collectErrors(page) {
@@ -1270,10 +1287,12 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     expect(errors).toEqual([]);
   });
 
-  test('R-MEXICANO-ROUNDS: Going back from the confirmation, by button or Escape, generates nothing and returns to Generate', async ({ page }) => {
+  // After Back or Escape, focus returns to the score input the Organizer last
+  // edited in the round shown (Generate when none: see the next test), so the
+  // score going back for is where the Organizer is (AB#143).
+  test('R-MEXICANO-ROUNDS: Going back from the confirmation, by button or Escape, generates nothing and returns to the score last edited', async ({ page }) => {
     const errors = collectErrors(page);
     const organizer = theOrganizer(page);
-    const generate = page.locator('#generateNextRoundBtn');
 
     // Given a round made complete by a half-typed score, and the confirmation
     // asked for straight from it,
@@ -1282,17 +1301,18 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
 
     // When the Organizer goes back with "Back to scores",
     await organizer.attemptsTo(GoBackToTheScores);
-    // Then nothing is generated, the scores stay editable, and focus is on Generate.
+    // Then nothing is generated, the scores stay editable, and focus is on the
+    // half-typed score, the one last edited.
     await expectNothingGenerated(page, organizer);
-    await expect(generate).toBeFocused();
+    await expect(left).toBeFocused();
 
     // When the Organizer asks again and presses Escape,
     await organizer.attemptsTo(AskForTheNextRound);
     await page.keyboard.press('Escape');
-    // Then the same.
+    // Then the same: no score was edited since, so focus is on that score again.
     await expect(theConfirmation(page)).toBeHidden();
     await expectNothingGenerated(page, organizer);
-    await expect(generate).toBeFocused();
+    await expect(left).toBeFocused();
 
     // When the Organizer then corrects the score to 12 and confirms,
     await left.fill('12');
@@ -1311,6 +1331,49 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
     await organizer.attemptsTo(GoToThePreviousRound);
     await expectTheScoresLocked(page);
     expect(await organizer.asksFor(TheScoresOnScreen)).toEqual([['18', '6'], ['12', '12']]);
+    expect(errors).toEqual([]);
+  });
+
+  // An edit belongs to the round view it was made in: a round shown anew (the
+  // page reloaded, or the round left and come back to) has none, and going
+  // back then returns to Generate (AB#143).
+  test('R-MEXICANO-ROUNDS: Going back from the confirmation returns to Generate when no score was edited in the round shown, and to a score edited since', async ({ page }) => {
+    const errors = collectErrors(page);
+    const organizer = theOrganizer(page);
+    const generate = page.locator('#generateNextRoundBtn');
+    const leftScore = (index) => page.locator('.matches-container .match').nth(index).locator('.result-overlay-left input');
+
+    // Given a completed 8-player round, and the page reloaded: the round is
+    // shown anew, and no score has been edited in it since,
+    await organizer.attemptsTo(ChooseMexicanoFor(8), StartTheTournament('Reload Cup'));
+    await organizer.attemptsTo(CompleteTheRound([18, 7]));
+    await page.reload();
+    await expectTheNextRoundOffered(page);
+
+    // When the Organizer asks for the next round and goes back, by button and by Escape,
+    // Then focus is on Generate each time.
+    await organizer.attemptsTo(AskForTheNextRound, GoBackToTheScores);
+    await expect(generate).toBeFocused();
+    await organizer.attemptsTo(AskForTheNextRound);
+    await page.keyboard.press('Escape');
+    await expect(theConfirmation(page)).toBeHidden();
+    await expect(generate).toBeFocused();
+
+    // When the Organizer then corrects court 1's score, asks again and goes back,
+    await organizer.attemptsTo(EnterTheScore(0, 17));
+    await organizer.attemptsTo(AskForTheNextRound, GoBackToTheScores);
+    // Then focus is on that score.
+    await expect(leftScore(0)).toBeFocused();
+
+    // When round 2 is generated and scored, and the Organizer steps to round 1
+    // and back to round 2 (shown anew), then asks for round 3 and goes back,
+    await organizer.attemptsTo(GenerateTheNextRound, CompleteTheRound([13, 12]));
+    await organizer.attemptsTo(GoToThePreviousRound, GoToTheNextRound);
+    expect(await organizer.asksFor(DisplayedRoundTitle)).toBe('Round 2');
+    await organizer.attemptsTo(AskForTheNextRound, GoBackToTheScores);
+    // Then focus is on Generate: the scores were edited in round 2 as shown before.
+    await expect(generate).toBeFocused();
+    expect((await organizer.asksFor(TheStoredState)).schedule.rounds).toHaveLength(2);
     expect(errors).toEqual([]);
   });
 
@@ -1372,6 +1435,35 @@ test.describe('R-MEXICANO-ROUNDS: One round at a time, locked once it seeds the 
         [m.teams[0].join(' & '), m.result.left, m.result.right, m.teams[1].join(' & ')]));
     expect(shown.map(([, , left, right]) => [left, right]))
       .toEqual([['24', '0'], ['0', '24'], ['13', '11'], ['7', '17'], ['12', '12'], ['1', '23']]);
+    expect(errors).toEqual([]);
+  });
+
+  // A screen reader reads each match as the accessibility tree has it (AB#143):
+  // the en dash between the scores is read as "dash", or not at all ("18 6"),
+  // and which score is whose rested on the order the teams and scores are in.
+  test('R-MEXICANO-ROUNDS: The confirmation reads each score as "18 to 6", and each team with its own score', async ({ page }) => {
+    const errors = collectErrors(page);
+    const organizer = theOrganizer(page);
+
+    // Given a completed 8-player round,
+    await organizer.attemptsTo(ChooseMexicanoFor(8), StartTheTournament('Reading Cup'));
+    await organizer.attemptsTo(CompleteTheRound([18, 7]));
+
+    // When the Organizer asks for the next round,
+    await organizer.attemptsTo(AskForTheNextRound);
+    const shown = await organizer.asksFor(TheScoresToBeLocked);
+    expect(shown.map(([, , left, right]) => [left, right])).toEqual([['18', '6'], ['7', '17']]);
+
+    // Then each match is read as its court, its score from one score to the
+    // other, then each team named with its own score,
+    expect(await organizer.asksFor(TheMatchesAsRead)).toEqual(shown.map(([court, teamLeft, left, right, teamRight]) =>
+      `${court}: ${left} to ${right}. ${teamLeft}: ${left}. ${teamRight}: ${right}.`));
+    // while the screen still shows the score with its dash, between the teams.
+    const first = theConfirmation(page).locator('li').first();
+    await expect(first.locator('.confirm-score')).toBeVisible();
+    expect(await first.locator('.confirm-score').evaluate((score) =>
+      [...score.children].filter((part) => part.getBoundingClientRect().width > 1).map((part) => part.textContent.trim())))
+      .toEqual(['18', '–', '6']);
     expect(errors).toEqual([]);
   });
 
