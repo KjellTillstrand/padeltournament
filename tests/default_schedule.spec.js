@@ -1,3 +1,4 @@
+// DEFERRED: AB#180 (feature-tie-guarantee-narrowed, untagged-mexicano-complement-row)
 const { test, expect } = require('@playwright/test');
 const { STATE_KEY } = require('./storage-keys');
 
