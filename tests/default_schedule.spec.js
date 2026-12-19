@@ -79,10 +79,10 @@ test.describe('Default Schedule Loading', () => {
     expect(errors, 'page and console errors').toEqual([]);
   });
 
-  // DEFERRED: AB#121 (round-3 review: read the name oracle before Start; non-vacuous no-rest check; feature tie/points scenarios)
   // Scenario Outline: The Organizer selects a schedule. Covers only the
   // R-SCHEDULE-SELECT example rows 8/12/16/20/24 and only the courts: the
-  // schedule loads and its courts seat every player at once.
+  // schedule loads and its courts seat every player at once. The schedule's
+  // rounds and which players rest in later rounds are not checked here.
   const examples = [
     { players: 8, rounds: 7, courts: 2 },
     { players: 12, rounds: 11, courts: 3 },
@@ -96,17 +96,22 @@ test.describe('Default Schedule Loading', () => {
       await expect(page.locator('[id^="playerInput_"]')).toHaveCount(players);
       await expect(page.locator('[id^="courtNameInput_"]')).toHaveCount(courts);
 
+      // The names the setup form shows before Start: unique, one per player.
+      const typed = await page.locator('[id^="playerInput_"]').evaluateAll((els) => els.map((e) => e.value));
+      expect(new Set(typed).size).toBe(players);
+
       await page.fill('#tournamentName', `Courts ${players}`);
       await page.click('#startTournamentBtn');
       await expect(page.locator('#tournamentContainer .court')).toHaveCount(courts);
       // Every player of the schedule is on a court in round 1, each exactly once.
-      // Oracle: the names the setup form shows, independent of stored state.
-      // courts x 4 = players, so nobody rests.
-      const typed = await page.locator('[id^="playerInput_"]').evaluateAll((els) => els.map((e) => e.value));
-      expect(typed).toHaveLength(players);
-      expect(courts * 4).toBe(players);
+      // The oracle is the names read BEFORE Start. Start shuffles the names and
+      // writes them back into the inputs, so a read after Start is not independent
+      // of what the app seats.
       const seated = await page.locator('#tournamentContainer .match').evaluateAll((matches) =>
         matches.flatMap((m) => [...m.dataset.teamLeft.split(','), ...m.dataset.teamRight.split(',')]));
+      // Nobody rests: the courts hold every player, so the seated count is the
+      // player count (not a constant courts x 4 = players).
+      expect(seated).toHaveLength(players);
       expect([...seated].sort()).toEqual([...typed].sort());
     });
   }
