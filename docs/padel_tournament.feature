@@ -91,35 +91,27 @@ Feature: Padel Turrar Tournament Manager
       | Mexicano  |
 
   # Scenario 6: Points per Game and Score Input Auto-Calculation
-  # R-POINTS-TOTAL: the example rows are those of the Requirement.
-  Scenario Outline: The selected total governs every match
-    Given a points total of "<total>" is selected (default 24)
+  # R-POINTS-TOTAL (24 or 32) widened by R-POINT-POOLS to 16, 21, 24 and 32: one
+  # outline names both tags. The 24 and 32 rows are R-POINTS-TOTAL's own example
+  # rows; the 16 and 21 rows are R-POINT-POOLS'.
+  Scenario Outline: The selected total governs every match, in both formats
+    Given the format is "<format>"
+    And a points total of "<total>" is selected (16, 21, 24 or 32; default 24)
     And the tournament is started
     When I enter "<entered>" into the left score input of a match
     Then the right score input of that match should display "<complement>"
 
     Examples:
-      | total | entered | complement |
-      | 24    | 15      | 9          |
-      | 32    | 20      | 12         |
-
-  # R-POINT-POOLS widens the options to 16, 21, 24 and 32.
-  Scenario Outline: The selected pool governs every match
-    Given a points total of "<total>" is selected (16, 21, 24 or 32; default 24)
-    And the tournament is started
-    When I enter "<entered>" into the left score input of a match
-    Then the right score input of that match should display "<complement>"
-
-    Examples:
-      | total | entered | complement |
-      | 16    | 9       | 7          |
-      | 21    | 13      | 8          |
-      | 24    | 15      | 9          |
-      | 32    | 20      | 12         |
+      | format    | total | entered | complement |
+      | Americano | 16    | 9       | 7          |
+      | Americano | 21    | 13      | 8          |
+      | Americano | 24    | 15      | 9          |
+      | Americano | 32    | 20      | 12         |
+      | Mexicano  | 24    | 15      | 9          |
 
   Scenario: An odd pool cannot draw
     Given the points total is 21
-    When scores are recorded in any match
+    When the Organizer enters any score from 0 to 21 for either team of a match
     Then the two teams' scores shall never be equal
 
   # R-SCORE-ENTRY: a score completes only once the entry can no longer grow
@@ -201,16 +193,25 @@ Feature: Padel Turrar Tournament Manager
     Then both share the same placement
 
   Scenario: Two players level who never opposed share their placement
-    Given two players level on points who never opposed each other
+    Given two players end level on the most points and never opposed each other
+    And the next player has fewer points
     When I review the standings
     Then both share first place and are gold
     And the next player is placed third and is bronze, with no second place
     And players who share a placement are listed in player-list order
 
-  Scenario: A tie of three or more players is always shared
-    Given three or more players end level on points
+  Scenario: Shared placements are numbered by competition ranking
+    Given several pairs of players end level on points, none opposed within a pair
     When I review the standings
-    Then they all share the same placement
+    Then each pair shares a placement and the next placement skips one (1, 1, 3, 3, 5, 5)
+    And the colours follow the shared placements
+
+  Scenario: A tie of three or more players is always shared
+    Given three or more players end level on the most points
+    When I review the standings
+    Then they all share first place and are gold
+    And the next player is placed after them by competition ranking (three share first, the next is fourth)
+    And players who share a placement are listed in player-list order
 
   # R-SCOREBOARD: the standings follow only a recorded result (AB#110).
   Scenario: A score still being typed does not move the standings
